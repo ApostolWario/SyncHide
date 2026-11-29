@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nombre_app">SyncHide</string>
+    <string name="subtitulo_app">Respaldo discreto hacia Google Drive</string>
+    <string name="widget_nombre">Notas rápidas</string>
+    <string name="widget_descripcion">Widget discreto con desbloqueo por PIN para abrir SyncHide.</string>
+
+    <string name="pin_titulo_desbloqueo">Acceso protegido</string>
+    <string name="pin_subtitulo_desbloqueo">Introduce tu PIN para abrir la aplicación</string>
+    <string name="pin_muy_corto">El PIN debe tener al menos 4 dígitos.</string>
+    <string name="pin_incorrecto">PIN incorrecto. Quedan %1$d intento(s).</string>
+    <string name="pin_bloqueado_temporal">Demasiados intentos. Espera %1$d s.</string>
+    <string name="pin_cancelar">Cerrar</string>
+
+    <string name="tab_carpetas">Carpetas</string>
+    <string name="tab_horario">Horario</string>
+    <string name="tab_nube">Google</string>
+    <string name="tab_seguridad">Oculto</string>
+
+    <string name="ayuda_oauth">Cómo conectar tu cuenta Google:\n1. Abre Google Cloud Console y crea un proyecto.\n2. Habilita «Google Drive API».\n3. Crea credenciales OAuth 2.0 (Aplicación Android o Escritorio) y copia el Client ID aquí.\n4. Usa como URI de redirección: com.ea.synchide:/oauth2redirect (o conéctate al instante pegando un token de OAuth 2.0 Playground).</string>
+</resources>

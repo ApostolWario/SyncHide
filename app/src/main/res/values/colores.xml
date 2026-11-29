@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hierro">#1C2126</color>
+    <color name="hierro_suave">#2A3138</color>
+    <color name="crema">#F2EBDD</color>
+    <color name="crema_oscura">#E5DCCB</color>
+    <color name="naranja">#FF6A1F</color>
+    <color name="naranja_suave">#FFF0E6</color>
+    <color name="verde_ok">#218358</color>
+    <color name="verde_suave">#E6F4EC</color>
+    <color name="rojo_alerta">#C83E37</color>
+    <color name="rojo_suave">#FBEAEA</color>
+    <color name="texto_suave">#626870</color>
+    <color name="texto_claro">#D5D9DE</color>
+    <color name="blanco">#FFFFFF</color>
+    <color name="fondo_icono_app">#FEFEFE</color>
+</resources>

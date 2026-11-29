@@ -1,0 +1,7 @@
+# Memoria del proyecto SyncHide
+
+- 2026-11-29: App Android pura (sin AndroidX/Compose, `minSdk 24`, `compileSdk 36`, paquete `com.ejemplo.synchide`).
+- 2026-11-29: Arquitectura creada: `datos/` (SQLite `BaseDatosSync`, `PreferenciasSeguras` con Android Keystore AES-GCM y PIN PBKDF2-SHA256), `nube/` (`OAuthGoogle` PKCE + `ActividadOAuth` redirect `com.ejemplo.synchide:/oauth2redirect` + `ClienteGoogleDrive` REST v3 multipart/resumable), `sincronizacion/` (`ExploradorSaf` con `ACTION_OPEN_DOCUMENT_TREE`, `MotorSincronizacion`, `ServicioMonitor` FGS `dataSync` en caliente, `ProgramadorSync`/`ServicioTrabajoSync` con `JobScheduler` y `ReceptorArranque`), `seguridad/` (`GestorVisibilidad` vía `.AliasLauncher`, `ActividadDesbloqueo` con teclado PIN) y `widget/` (`WidgetAcceso` discreto con 3 estilos).
+- 2026-11-29: Paquete renombrado por petición del usuario a `com.ea.synchide` (`namespace`, `applicationId`, ruta `app/src/main/java/com/ea/synchide`, acciones internas y URI OAuth `com.ea.synchide:/oauth2redirect`).
+- 2026-11-29: Icono de aplicación generado desde `adjuntos/218901.jpg` en `mipmap-mdpi..xxxhdpi` (`ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`) y adaptive icons en `mipmap-anydpi-v26`.
+- 2026-11-29: Versión `0.0.1-alpha` (`versionCode 1`) compilada en `app/build/outputs/apk/debug/app-debug.apk` y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.1-alpha`).

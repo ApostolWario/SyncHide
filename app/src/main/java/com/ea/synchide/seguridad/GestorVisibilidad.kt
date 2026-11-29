@@ -1,0 +1,70 @@
+package com.ea.synchide.seguridad
+
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import com.ea.synchide.datos.BaseDatosSync
+import com.ea.synchide.widget.WidgetAcceso
+
+/**
+ * Controla la visibilidad del icono de la aplicación en el launcher mediante un activity-alias
+ * y facilita fijar/detectar el widget de acceso en la pantalla de inicio.
+ */
+object GestorVisibilidad {
+
+    private const val NOMBRE_ALIAS_LAUNCHER = ".AliasLauncher"
+
+    private fun componenteAlias(context: Context): ComponentName {
+        return ComponentName(context.packageName, context.packageName + NOMBRE_ALIAS_LAUNCHER)
+    }
+
+    fun estaIconoOculto(context: Context): Boolean {
+        val estado = context.packageManager.getComponentEnabledSetting(componenteAlias(context))
+        return estado == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    }
+
+    fun establecerIconoOculto(context: Context, ocultar: Boolean) {
+        val nuevoEstado = if (ocultar) {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }
+        context.packageManager.setComponentEnabledSetting(
+            componenteAlias(context),
+            nuevoEstado,
+            PackageManager.DONT_KILL_APP
+        )
+        BaseDatosSync.obtener(context).registrarEvento(
+            "SEGURIDAD",
+            if (ocultar) "Icono ocultado en el launcher." else "Icono restaurado en el launcher."
+        )
+    }
+
+    fun cantidadWidgetsColocados(context: Context): Int {
+        return try {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, WidgetAcceso::class.java))
+            ids.size
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /**
+     * Solicita al launcher fijar el widget de acceso (Android 8.0+).
+     * Devuelve true si el launcher aceptó mostrar el diálogo de fijación.
+     */
+    fun solicitarFijarWidget(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val manager = AppWidgetManager.getInstance(context)
+            if (!manager.isRequestPinAppWidgetSupported) return false
+            val proveedor = ComponentName(context, WidgetAcceso::class.java)
+            manager.requestPinAppWidget(proveedor, null, null)
+        } catch (_: Exception) {
+            false
+        }
+    }
+}

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/nombre_app"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Tema.Hefesto">
+
+        <!-- Actividad principal (permanece habilitada para abrirse tras el desbloqueo por PIN) -->
+        <activity
+            android:name=".ActividadPrincipal"
+            android:exported="true"
+            android:launchMode="singleTask" />
+
+        <!-- Alias del launcher que se desactiva cuando el usuario oculta el icono -->
+        <activity-alias
+            android:name=".AliasLauncher"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/nombre_app"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".ActividadPrincipal">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Pantalla de desbloqueo por PIN (invocada desde el widget o al proteger el acceso) -->
+        <activity
+            android:name=".seguridad.ActividadDesbloqueo"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@style/Tema.Desbloqueo" />
+
+        <!-- Receptor del callback OAuth 2.0 PKCE de Google -->
+        <activity
+            android:name=".nube.ActividadOAuth"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Tema.Transparente">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:pathPrefix="/oauth2redirect"
+                    android:scheme="com.ea.synchide" />
+            </intent-filter>
+        </activity>
+
+        <!-- Servicio en primer plano para detección en caliente -->
+        <service
+            android:name=".sincronizacion.ServicioMonitor"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- JobService para tareas de sincronización programadas -->
+        <service
+            android:name=".sincronizacion.ServicioTrabajoSync"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Restauración tras reinicio del teléfono -->
+        <receiver
+            android:name=".sincronizacion.ReceptorArranque"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Widget de pantalla de inicio para desbloqueo con PIN -->
+        <receiver
+            android:name=".widget.WidgetAcceso"
+            android:exported="true"
+            android:label="@string/widget_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_acceso_info" />
+        </receiver>
+
+    </application>
+
+</manifest>
