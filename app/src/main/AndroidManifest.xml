@@ -15,6 +15,11 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -64,6 +69,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
             android:theme="@style/Tema.Desbloqueo" />
+
+        <!-- Escáner QR nativo con Camera2 para vinculación rápida en Modo Cliente -->
+        <activity
+            android:name=".red.ActividadEscanerQr"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <!-- Pantalla de desbloqueo por PIN (invocada desde el widget o al proteger el acceso) -->
         <activity

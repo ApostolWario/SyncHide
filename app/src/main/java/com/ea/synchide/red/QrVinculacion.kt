@@ -1,0 +1,138 @@
+package com.ea.synchide.red
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+
+/**
+ * Datos validados extraídos de un código QR de vinculación de SyncHide.
+ */
+data class DatosQrVinculacion(
+    val ip: String,
+    val puerto: Int,
+    val codigo: String,
+    val nombre: String
+)
+
+/**
+ * Serialización, validación y renderizado de códigos QR de vinculación rápida
+ * entre un dispositivo en Modo Servidor y un dispositivo en Modo Cliente.
+ *
+ * Formato compacto: synchide://pair?ip=<ip>&p=<puerto>&c=<codigo6>&n=<nombre>
+ */
+object QrVinculacion {
+
+    private const val ESQUEMA = "synchide"
+    private const val HOST_VINCULACION = "pair"
+    private const val TAMANO_DEFECTO_PX = 560
+
+    fun construirUri(
+        ip: String,
+        puerto: Int,
+        codigo: String,
+        nombre: String
+    ): String {
+        val builder = Uri.Builder()
+            .scheme(ESQUEMA)
+            .authority(HOST_VINCULACION)
+            .appendQueryParameter("ip", ip.trim())
+            .appendQueryParameter("p", puerto.toString())
+            .appendQueryParameter("c", codigo.trim())
+        val nombreLimpio = nombre.trim().take(48)
+        if (nombreLimpio.isNotEmpty()) {
+            builder.appendQueryParameter("n", nombreLimpio)
+        }
+        return builder.build().toString()
+    }
+
+    fun parsearQrVinculacion(texto: String?): DatosQrVinculacion? {
+        val limpio = texto?.trim().orEmpty()
+        if (limpio.isEmpty()) return null
+
+        val uri = try {
+            Uri.parse(limpio)
+        } catch (_: Exception) {
+            return null
+        }
+
+        if (!ESQUEMA.equals(uri.scheme, ignoreCase = true)) return null
+        if (!HOST_VINCULACION.equals(uri.host, ignoreCase = true)) return null
+
+        val ip = uri.getQueryParameter("ip")?.trim().orEmpty()
+        if (!esDireccionValida(ip)) return null
+
+        val puerto = uri.getQueryParameter("p")?.trim()?.toIntOrNull() ?: return null
+        if (puerto !in 1..65535) return null
+
+        val codigo = uri.getQueryParameter("c")?.trim().orEmpty()
+        if (codigo.length != 6 || !codigo.all { it in '0'..'9' }) return null
+
+        val nombre = uri.getQueryParameter("n")?.trim()?.take(48).orEmpty()
+            .ifEmpty { "Servidor" }
+
+        return DatosQrVinculacion(
+            ip = ip,
+            puerto = puerto,
+            codigo = codigo,
+            nombre = nombre
+        )
+    }
+
+    fun generarBitmapQr(
+        contenido: String,
+        tamanoPx: Int = TAMANO_DEFECTO_PX
+    ): Bitmap? {
+        val texto = contenido.trim()
+        if (texto.isEmpty()) return null
+        val lado = tamanoPx.coerceIn(160, 1024)
+        return try {
+            val hints = mapOf(
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.MARGIN to 1
+            )
+            val matriz = QRCodeWriter().encode(
+                texto,
+                BarcodeFormat.QR_CODE,
+                lado,
+                lado,
+                hints
+            )
+            val ancho = matriz.width
+            val alto = matriz.height
+            val pixeles = IntArray(ancho * alto)
+            for (y in 0 until alto) {
+                val fila = y * ancho
+                for (x in 0 until ancho) {
+                    pixeles[fila + x] = if (matriz.get(x, y)) Color.BLACK else Color.WHITE
+                }
+            }
+            Bitmap.createBitmap(ancho, alto, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixeles, 0, ancho, 0, 0, ancho, alto)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun esDireccionValida(ip: String): Boolean {
+        if (ip.isEmpty() || ip.length > 64) return false
+        if (ip.any { it.isWhitespace() || it.code < 32 }) return false
+        // Acepta direcciones IPv4 o nombres de host LAN seguros.
+        val partesIpv4 = ip.split('.')
+        if (partesIpv4.size == 4 && partesIpv4.all { parte ->
+                val n = parte.toIntOrNull()
+                n != null && n in 0..255
+            }
+        ) {
+            return true
+        }
+        return ip.all { c ->
+            c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '.' || c == '-' || c == ':'
+        }
+    }
+}

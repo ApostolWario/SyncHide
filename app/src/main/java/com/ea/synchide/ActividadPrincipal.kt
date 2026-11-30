@@ -1,5 +1,6 @@
 package com.ea.synchide
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
@@ -7,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
@@ -43,6 +45,7 @@ import com.ea.synchide.datos.ResultadoSincronizacion
 import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.RolRemoto
 import com.ea.synchide.datos.SesionBloqueo
+import com.ea.synchide.red.ActividadEscanerQr
 import com.ea.synchide.red.ActividadExploradorRemoto
 import com.ea.synchide.red.CacheStreamServidor
 import com.ea.synchide.red.ClienteSyncLan
@@ -51,6 +54,7 @@ import com.ea.synchide.red.DescubridorLan
 import com.ea.synchide.red.GestorVinculacion
 import com.ea.synchide.red.InfoActualizacion
 import com.ea.synchide.red.ProtocoloLan
+import com.ea.synchide.red.QrVinculacion
 import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
 import com.ea.synchide.seguridad.GestorPermisosAlmacenamiento
@@ -167,11 +171,16 @@ class ActividadPrincipal : Activity() {
     private lateinit var cajaCodigoVinculacion: LinearLayout
     private lateinit var txtCodigoVinculacion: TextView
     private lateinit var txtExpiraCodigo: TextView
+    private lateinit var contenedorQrVinculacion: View
+    private lateinit var imgQrVinculacion: ImageView
+    private lateinit var txtAvisoQrVinculacion: TextView
     private lateinit var btnGenerarCodigo: Button
     private lateinit var tarjetaDescubiertosCliente: LinearLayout
     private lateinit var txtContadorDescubiertos: TextView
     private lateinit var btnBuscarDispositivos: Button
     private lateinit var btnVincularManualIp: Button
+    private lateinit var btnEscanearQr: Button
+    private var ultimoContenidoQr: String? = null
     private lateinit var txtSinDescubiertos: TextView
     private lateinit var contenedorDescubiertos: LinearLayout
     private lateinit var txtTituloConfianza: TextView
@@ -461,11 +470,15 @@ class ActividadPrincipal : Activity() {
         cajaCodigoVinculacion = findViewById(R.id.cajaCodigoVinculacion)
         txtCodigoVinculacion = findViewById(R.id.txtCodigoVinculacion)
         txtExpiraCodigo = findViewById(R.id.txtExpiraCodigo)
+        contenedorQrVinculacion = findViewById(R.id.contenedorQrVinculacion)
+        imgQrVinculacion = findViewById(R.id.imgQrVinculacion)
+        txtAvisoQrVinculacion = findViewById(R.id.txtAvisoQrVinculacion)
         btnGenerarCodigo = findViewById(R.id.btnGenerarCodigo)
         tarjetaDescubiertosCliente = findViewById(R.id.tarjetaDescubiertosCliente)
         txtContadorDescubiertos = findViewById(R.id.txtContadorDescubiertos)
         btnBuscarDispositivos = findViewById(R.id.btnBuscarDispositivos)
         btnVincularManualIp = findViewById(R.id.btnVincularManualIp)
+        btnEscanearQr = findViewById(R.id.btnEscanearQr)
         txtSinDescubiertos = findViewById(R.id.txtSinDescubiertos)
         contenedorDescubiertos = findViewById(R.id.contenedorDescubiertos)
         txtTituloConfianza = findViewById(R.id.txtTituloConfianza)
@@ -757,6 +770,10 @@ class ActividadPrincipal : Activity() {
 
         btnVincularManualIp.setOnClickListener {
             mostrarDialogoVincularManualIp()
+        }
+
+        btnEscanearQr.setOnClickListener {
+            iniciarEscaneoQr()
         }
 
         // --- Seguridad y ocultación ---
@@ -1219,16 +1236,51 @@ class ActividadPrincipal : Activity() {
     private fun actualizarVistaCodigoVinculacion() {
         if (prefs.rolLocal != RolLocal.SERVIDOR) {
             cajaCodigoVinculacion.visibility = View.GONE
+            contenedorQrVinculacion.visibility = View.GONE
+            imgQrVinculacion.setImageBitmap(null)
+            ultimoContenidoQr = null
             return
         }
         val vigente = GestorVinculacion.obtenerCodigoVigente()
         if (vigente == null) {
             cajaCodigoVinculacion.visibility = View.GONE
+            contenedorQrVinculacion.visibility = View.GONE
+            imgQrVinculacion.setImageBitmap(null)
+            ultimoContenidoQr = null
+            return
+        }
+
+        cajaCodigoVinculacion.visibility = View.VISIBLE
+        val formateado = "${vigente.first.substring(0, 3)} ${vigente.first.substring(3)}"
+        txtCodigoVinculacion.text = formateado
+        txtExpiraCodigo.text = "Válido durante ${vigente.second} s"
+
+        val ip = ProtocoloLan.obtenerIpLocalWifi()
+        val puerto = if (ServidorSyncLan.puertoActivo > 0) ServidorSyncLan.puertoActivo else prefs.puertoServidorLan
+        if (ip.isBlank() || ip == "Sin Wi-Fi" || puerto !in 1..65535) {
+            contenedorQrVinculacion.visibility = View.GONE
+            imgQrVinculacion.setImageBitmap(null)
+            ultimoContenidoQr = null
+            txtAvisoQrVinculacion.text = "Conecta a Wi-Fi para generar también el código QR."
+            return
+        }
+
+        val uriQr = QrVinculacion.construirUri(ip, puerto, vigente.first, prefs.nombreDispositivoLocal)
+        if (uriQr != ultimoContenidoQr) {
+            val bitmap = QrVinculacion.generarBitmapQr(uriQr, 560)
+            if (bitmap != null) {
+                imgQrVinculacion.setImageBitmap(bitmap)
+                contenedorQrVinculacion.visibility = View.VISIBLE
+                txtAvisoQrVinculacion.text = "Escanea este QR desde el teléfono Cliente ($ip:$puerto)"
+                ultimoContenidoQr = uriQr
+            } else {
+                contenedorQrVinculacion.visibility = View.GONE
+                imgQrVinculacion.setImageBitmap(null)
+                ultimoContenidoQr = null
+                txtAvisoQrVinculacion.text = "No se pudo generar el QR; usa el código de 6 dígitos."
+            }
         } else {
-            cajaCodigoVinculacion.visibility = View.VISIBLE
-            val formateado = "${vigente.first.substring(0, 3)} ${vigente.first.substring(3)}"
-            txtCodigoVinculacion.text = formateado
-            txtExpiraCodigo.text = "Válido durante ${vigente.second} s"
+            contenedorQrVinculacion.visibility = View.VISIBLE
         }
     }
 
@@ -1544,6 +1596,45 @@ class ActividadPrincipal : Activity() {
                 refrescarRed()
                 mostrarAviso("Carpeta de recepción: $nombre")
             }
+            REQ_ESCANEAR_QR -> {
+                SesionBloqueo.finalizarFlujoExterno()
+                if (resultCode != RESULT_OK || data == null) return
+                val ip = data.getStringExtra(ActividadEscanerQr.EXTRA_IP).orEmpty().trim()
+                val puerto = data.getIntExtra(ActividadEscanerQr.EXTRA_PUERTO, -1)
+                val codigo = data.getStringExtra(ActividadEscanerQr.EXTRA_CODIGO).orEmpty().trim()
+                val nombre = data.getStringExtra(ActividadEscanerQr.EXTRA_NOMBRE).orEmpty()
+                    .ifBlank { ip }
+                if (ip.isBlank() || puerto !in 1..65535 || codigo.length != 6) {
+                    mostrarAviso("El código QR escaneado no es válido.")
+                    return
+                }
+                mostrarAviso("QR leído ($nombre). Vinculando…")
+                ejecutarVinculacion(ip, puerto, codigo)
+            }
+        }
+    }
+
+    private fun iniciarEscaneoQr() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            mostrarAviso("Este dispositivo no tiene cámara disponible. Usa «Buscar en Wi-Fi» o «Por IP manual».")
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            abrirActividadEscanerQr()
+        } else {
+            SesionBloqueo.iniciarFlujoExterno()
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_PERMISO_CAMARA)
+        }
+    }
+
+    private fun abrirActividadEscanerQr() {
+        try {
+            SesionBloqueo.iniciarFlujoExterno()
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, ActividadEscanerQr::class.java), REQ_ESCANEAR_QR)
+        } catch (_: Exception) {
+            SesionBloqueo.finalizarFlujoExterno()
+            mostrarAviso("No se pudo abrir el escáner QR.")
         }
     }
 
@@ -1555,9 +1646,19 @@ class ActividadPrincipal : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == GestorPermisosAlmacenamiento.REQ_PERMISOS_ALMACENAMIENTO) {
-            refrescarCarpetas()
-            refrescarRed()
+        when (requestCode) {
+            GestorPermisosAlmacenamiento.REQ_PERMISOS_ALMACENAMIENTO -> {
+                refrescarCarpetas()
+                refrescarRed()
+            }
+            REQ_PERMISO_CAMARA -> {
+                SesionBloqueo.finalizarFlujoExterno()
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    abrirActividadEscanerQr()
+                } else {
+                    mostrarAviso("Permiso de cámara denegado. Puedes vincular desde «Buscar en Wi-Fi» o «Por IP manual».")
+                }
+            }
         }
     }
 
@@ -2004,6 +2105,8 @@ class ActividadPrincipal : Activity() {
         private const val REQ_SELECCIONAR_CARPETA = 301
         private const val REQ_NOTIFICACIONES = 302
         private const val REQ_CARPETA_RECEPCION = 303
+        private const val REQ_ESCANEAR_QR = 304
+        private const val REQ_PERMISO_CAMARA = 305
         private const val INTERVALO_SONDEO_PRESENCIA_MS = 8_000L
         private const val TIMEOUT_SONDEO_PRESENCIA_MS = 1_500
     }

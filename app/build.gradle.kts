@@ -11,8 +11,8 @@ android {
         applicationId = "com.ea.synchide"
         minSdk = 24
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.0.14-alpha"
+        versionCode = 15
+        versionName = "0.0.15-alpha"
     }
 
     buildTypes {
@@ -31,6 +31,7 @@ android {
     }
 }
 
-// Sin dependencias externas: 100 % marco nativo de Android para sincronización local por Wi-Fi.
+// Marco nativo de Android + ZXing core (Java puro, sin AndroidX/Compose) para códigos QR de vinculación.
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
 }

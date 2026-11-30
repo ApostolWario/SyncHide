@@ -3,8 +3,8 @@
 Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre dispositivos **SyncHide**, sin servidores externos ni cuentas en la nube, con roles visuales diferenciados (**Cliente** en violeta y **Servidor** en verde esmeralda), caché local de streaming, ocultación de icono en el launcher y acceso protegido mediante **widget discreto + PIN**.
 
 - **Paquete:** `com.ea.synchide`
-- **Versión actual:** `0.0.14-alpha` (`versionCode 14`)
-- **Compatibilidad:** Android 7.0+ (`minSdk 24`, `compileSdk 36`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android, sin dependencias externas ni notificaciones fijas en primer plano)
+- **Versión actual:** `0.0.15-alpha` (`versionCode 15`)
+- **Compatibilidad:** Android 7.0+ (`minSdk 24`, `compileSdk 36`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android sin AndroidX ni Compose; usa únicamente `com.google.zxing:core:3.5.3` Java puro para códigos QR y no requiere notificaciones fijas en primer plano)
 
 ## Características principales
 
@@ -16,8 +16,8 @@ Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre disp
   - **Modo Servidor:** tema claro con acento **verde esmeralda / menta** (`#128C5C`) en pantalla principal, tarjeta hero, barra inferior, botones, explorador remoto y pantalla de PIN.
 
 ### 2. Red local Wi-Fi, vinculación y presencia en tiempo real
-- **Descubrimiento automático** en la misma Wi-Fi mediante **Android NsdManager (mDNS `_synchide._tcp.`)** y **baliza UDP (`45821`)**, además de vinculación por **IP manual**.
-- **Vinculación segura por código temporal de 6 dígitos** generado exclusivamente en el Servidor (vigente 3 minutos, bloqueo tras 5 intentos fallidos): deriva una clave temporal (`PBKDF2WithHmacSHA256`) e intercambia cifrada con **AES-256-GCM** una clave compartida de 256 bits almacenada con **Android Keystore**.
+- **Descubrimiento automático** en la misma Wi-Fi mediante **Android NsdManager (mDNS `_synchide._tcp.`)** y **baliza UDP (`45821`)**, además de vinculación rápida por **código QR** o por **IP manual**.
+- **Vinculación segura por código temporal de 6 dígitos y código QR**: al generar un código en el Servidor (vigente 3 minutos, bloqueo tras 5 intentos fallidos) se muestra automáticamente un código QR (`synchide://pair?...`) listo para escanear desde el Cliente con el escáner nativo **Camera2** (`ActividadEscanerQr`, con autofoco y linterna), derivando la clave temporal (`PBKDF2WithHmacSHA256`) e intercambiando cifrada con **AES-256-GCM** una clave compartida de 256 bits almacenada con **Android Keystore**.
 - **Seguridad extremo a extremo**: todas las órdenes van autenticadas con **HMAC-SHA256** (con protección anti-replay) y los archivos viajan cifrados en bloques de 64 KB con **AES-256-GCM**.
 - **Esfera de estado en línea (Modo Servidor)**: cada Cliente vinculado muestra una esfera **verde (Conectado)** o **roja (Desconectado)** respaldada por comprobación activa periódica `PING` en primer plano y actividad de red.
 
@@ -41,8 +41,8 @@ Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre disp
 
 ## Uso rápido entre dos teléfonos
 
-1. Descarga e instala `SyncHide-v0.0.14-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
+1. Descarga e instala `SyncHide-v0.0.15-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
 2. Al abrir la app, elige **Modo Servidor** (verde) en el teléfono receptor y **Modo Cliente** (violeta) en el teléfono que compartirá sus carpetas.
 3. Concede **«Acceso a todos los archivos»** y **«Batería sin restricciones»** en ambos teléfonos para acceder a todo el almacenamiento y evitar cortes en segundo plano.
-4. En el **Servidor**, pulsa **«Generar código de vinculación (6 dígitos)»**; en el **Cliente**, entra en **Red Wi-Fi → «Buscar en Wi-Fi»**, toca **«Vincular»** sobre el Servidor e introduce el código.
+4. En el **Servidor**, pulsa **«Generar código y QR de vinculación»**; en el **Cliente**, entra en **Red Wi-Fi** y pulsa **«Escanear QR del Servidor»** para vincular al instante (o usa **«Buscar en Wi-Fi»** / **«Por IP manual»** con el código de 6 dígitos).
 5. Desde el **Servidor** verás la esfera verde/roja de cada Cliente, podrás pulsar **«Sincronizar ahora»** con barra de progreso en vivo, explorar y reproducir fotos/vídeos en streaming (con caché local vaciable) y gestionar sus carpetas sincronizadas.
