@@ -46,6 +46,28 @@ data class ResultadoDescargaRemota(
     val ubicacion: String
 )
 
+data class ResultadoDisparoSyncRemota(
+    val iniciada: Boolean,
+    val sesionId: Long
+)
+
+data class EstadoSyncRemota(
+    val enCurso: Boolean,
+    val indeterminado: Boolean,
+    val porcentaje: Int,
+    val procesados: Int,
+    val totalArchivos: Int,
+    val archivoActual: String,
+    val detalle: String,
+    val cancelando: Boolean,
+    val sesionId: Long,
+    val ultimoResumen: String,
+    val ultimosSubidos: Int,
+    val ultimosActualizados: Int,
+    val ultimosErrores: Int,
+    val ultimoCancelado: Boolean
+)
+
 /**
  * Cliente TCP local cifrado para:
  * - Vincular como Cliente con un Servidor (PAIR)
@@ -171,7 +193,9 @@ object ClienteSyncLan {
         ultimaModificacion: Long,
         abrirEntrada: () -> InputStream?,
         estaCancelado: () -> Boolean = { false },
-        alAvanzarBytes: ((Long) -> Unit)? = null
+        alAvanzarBytes: ((Long) -> Unit)? = null,
+        indiceArchivo: Int = 0,
+        totalArchivos: Int = 0
     ) {
         enviarArchivoGenerico(
             context = context,
@@ -184,7 +208,9 @@ object ClienteSyncLan {
             ultimaModificacion = ultimaModificacion,
             abrirEntrada = abrirEntrada,
             estaCancelado = estaCancelado,
-            alAvanzarBytes = alAvanzarBytes
+            alAvanzarBytes = alAvanzarBytes,
+            indiceArchivo = indiceArchivo,
+            totalArchivos = totalArchivos
         )
     }
 
@@ -229,7 +255,9 @@ object ClienteSyncLan {
         ultimaModificacion: Long,
         abrirEntrada: () -> InputStream?,
         estaCancelado: () -> Boolean = { false },
-        alAvanzarBytes: ((Long) -> Unit)? = null
+        alAvanzarBytes: ((Long) -> Unit)? = null,
+        indiceArchivo: Int = 0,
+        totalArchivos: Int = 0
     ) {
         if (estaCancelado()) throw TransferenciaCanceladaException()
         val prefs = PreferenciasSeguras(context)
@@ -267,6 +295,10 @@ object ClienteSyncLan {
                             put("mimeType", mimeType)
                             put("tamano", tamano)
                             put("ultimaModificacion", ultimaModificacion)
+                            if (totalArchivos > 0) {
+                                put("indiceArchivo", indiceArchivo)
+                                put("totalArchivos", totalArchivos)
+                            }
                             put("timestamp", ts)
                             put("nonce", nonce)
                             put("firma", firma)
@@ -430,6 +462,67 @@ object ClienteSyncLan {
         }
         if (resp.optString("estado") != "OK") {
             throw IllegalStateException(resp.optString("mensaje", "No se pudo cambiar la dirección de sincronización."))
+        }
+    }
+
+    /**
+     * Solicita a un Cliente vinculado que inicie la sincronización de sus carpetas hacia este Servidor.
+     */
+    fun solicitarSincronizacionACliente(
+        context: Context,
+        cliente: DispositivoConfianza
+    ): ResultadoDisparoSyncRemota {
+        val resp = ejecutarSolicitudJson(context, cliente, "TRIGGER_SYNC", "")
+        val estado = resp.optString("estado")
+        if (estado != "SYNC_STARTED" && estado != "ALREADY_RUNNING") {
+            throw IllegalStateException(resp.optString("mensaje", "El cliente rechazó iniciar la sincronización."))
+        }
+        BaseDatosSync.obtener(context).marcarUltimaConexionDispositivo(cliente.idDispositivo)
+        return ResultadoDisparoSyncRemota(
+            iniciada = estado == "SYNC_STARTED",
+            sesionId = resp.optLong("sesionId", 0L)
+        )
+    }
+
+    /**
+     * Consulta el estado y progreso en tiempo real de la sincronización activa en un Cliente.
+     */
+    fun consultarEstadoSyncCliente(
+        context: Context,
+        cliente: DispositivoConfianza
+    ): EstadoSyncRemota {
+        val resp = ejecutarSolicitudJson(context, cliente, "GET_SYNC_STATUS", "")
+        if (resp.optString("estado") != "SYNC_STATUS_OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo consultar el progreso del cliente."))
+        }
+        return EstadoSyncRemota(
+            enCurso = resp.optBoolean("enCurso", false),
+            indeterminado = resp.optBoolean("indeterminado", true),
+            porcentaje = resp.optInt("porcentaje", 0),
+            procesados = resp.optInt("procesados", 0),
+            totalArchivos = resp.optInt("totalArchivos", 0),
+            archivoActual = resp.optString("archivoActual", ""),
+            detalle = resp.optString("detalle", ""),
+            cancelando = resp.optBoolean("cancelando", false),
+            sesionId = resp.optLong("sesionId", 0L),
+            ultimoResumen = resp.optString("ultimoResumen", ""),
+            ultimosSubidos = resp.optInt("ultimosSubidos", 0),
+            ultimosActualizados = resp.optInt("ultimosActualizados", 0),
+            ultimosErrores = resp.optInt("ultimosErrores", 0),
+            ultimoCancelado = resp.optBoolean("ultimoCancelado", false)
+        )
+    }
+
+    /**
+     * Solicita la cancelación cooperativa de la sincronización en curso en un Cliente.
+     */
+    fun cancelarSyncEnCliente(
+        context: Context,
+        cliente: DispositivoConfianza
+    ) {
+        val resp = ejecutarSolicitudJson(context, cliente, "CANCEL_SYNC", "")
+        if (resp.optString("estado") != "CANCEL_OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo cancelar en el cliente."))
         }
     }
 

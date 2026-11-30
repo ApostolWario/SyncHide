@@ -133,6 +133,11 @@ class ActividadPrincipal : Activity() {
     private lateinit var btnGuardarHorario: Button
 
     // Panel Red Wi-Fi
+    private lateinit var tarjetaHeroServidor: LinearLayout
+    private lateinit var txtResumenServidorClientes: TextView
+    private lateinit var txtResumenServidorSync: TextView
+    private lateinit var txtAnilloClientesServidor: TextView
+    private lateinit var btnSincronizarServidorGlobal: Button
     private lateinit var tarjetaPermisoAlmacenamientoServidor: LinearLayout
     private lateinit var btnConcederPermisoAlmacenamientoServidor: Button
     private lateinit var txtInfoDispositivoLocal: TextView
@@ -397,6 +402,11 @@ class ActividadPrincipal : Activity() {
         swIniciarSistema = findViewById(R.id.swIniciarSistema)
         btnGuardarHorario = findViewById(R.id.btnGuardarHorario)
 
+        tarjetaHeroServidor = findViewById(R.id.tarjetaHeroServidor)
+        txtResumenServidorClientes = findViewById(R.id.txtResumenServidorClientes)
+        txtResumenServidorSync = findViewById(R.id.txtResumenServidorSync)
+        txtAnilloClientesServidor = findViewById(R.id.txtAnilloClientesServidor)
+        btnSincronizarServidorGlobal = findViewById(R.id.btnSincronizarServidorGlobal)
         tarjetaPermisoAlmacenamientoServidor = findViewById(R.id.tarjetaPermisoAlmacenamientoServidor)
         btnConcederPermisoAlmacenamientoServidor = findViewById(R.id.btnConcederPermisoAlmacenamientoServidor)
         txtInfoDispositivoLocal = findViewById(R.id.txtInfoDispositivoLocal)
@@ -560,6 +570,12 @@ class ActividadPrincipal : Activity() {
         btnSincronizarTodo.setOnClickListener {
             ejecutarSyncEnFondo {
                 MotorSincronizacion.sincronizarTodas(applicationContext, "Manual", ignorarRestricciones = true)
+            }
+        }
+
+        btnSincronizarServidorGlobal.setOnClickListener {
+            ejecutarSyncEnFondo {
+                MotorSincronizacion.sincronizarTodosDesdeServidor(applicationContext, "Servidor")
             }
         }
 
@@ -766,6 +782,7 @@ class ActividadPrincipal : Activity() {
         tabSeguridad.visibility = View.VISIBLE
 
         // Panel Red Wi-Fi: controles exclusivos del rol elegido
+        tarjetaHeroServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
         seccionControlesServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
         tarjetaDescubiertosCliente.visibility = if (esServidor) View.GONE else View.VISIBLE
         txtTituloConfianza.text = if (esServidor) "Clientes vinculados" else "Servidores vinculados"
@@ -1048,6 +1065,22 @@ class ActividadPrincipal : Activity() {
         val confiables = todosConfiables.filter {
             if (esServidor) it.rolRemoto == RolRemoto.CLIENTE else it.rolRemoto == RolRemoto.SERVIDOR
         }
+        if (esServidor) {
+            val clientesActivos = confiables.filter { it.activo }
+            val enLineaCli = clientesActivos.count { GestorVinculacion.estaEnLinea(it.idDispositivo) }
+            txtAnilloClientesServidor.text = clientesActivos.size.toString()
+            txtResumenServidorClientes.text = when {
+                confiables.isEmpty() -> "Servidor: sin clientes vinculados"
+                clientesActivos.isEmpty() -> "Servidor: ${confiables.size} cliente(s) en pausa"
+                else -> "Modo Servidor · ${clientesActivos.size} cliente(s) activo(s) ($enLineaCli en línea)"
+            }
+            val ultima = prefs.ultimaSyncGlobal
+            val prefijoHora = if (ultima > 0L) "${formatearFecha(ultima)} · " else ""
+            txtResumenServidorSync.text = prefijoHora + prefs.ultimoResumenGlobal
+            val puedeSyncGlobal = clientesActivos.isNotEmpty() && !MotorSincronizacion.estaSincronizando()
+            btnSincronizarServidorGlobal.isEnabled = puedeSyncGlobal
+            btnSincronizarServidorGlobal.alpha = if (puedeSyncGlobal) 1f else 0.55f
+        }
         txtContadorConfianza.text = confiables.size.toString()
         txtSinConfianza.text = if (esServidor) {
             "Todavía no hay Clientes vinculados. Genera un código de 6 dígitos e introdúcelo en el teléfono Cliente."
@@ -1092,6 +1125,8 @@ class ActividadPrincipal : Activity() {
         val txtRol = vista.findViewById<TextView>(R.id.txtRolConfianza)
         val txtDetalle = vista.findViewById<TextView>(R.id.txtDetalleConfianza)
         val swActivo = vista.findViewById<Switch>(R.id.swDispositivoActivo)
+        val filaAcciones = vista.findViewById<View>(R.id.filaAccionesCliente)
+        val btnSincronizar = vista.findViewById<Button>(R.id.btnSincronizarCliente)
         val btnExplorar = vista.findViewById<Button>(R.id.btnExplorarCliente)
         val btnProbar = vista.findViewById<Button>(R.id.btnProbarDispositivo)
         val btnRevocar = vista.findViewById<Button>(R.id.btnRevocarDispositivo)
@@ -1103,7 +1138,17 @@ class ActividadPrincipal : Activity() {
         if (peer.rolRemoto == RolRemoto.CLIENTE) {
             val carpetaCliente = ProtocoloLan.sanitizarSegmento(peer.nombre)
             txtRol.text = "CLIENTE vinculado · Este teléfono es SERVIDOR (carpeta: /$carpetaCliente)"
+            filaAcciones.visibility = View.VISIBLE
+            btnSincronizar.visibility = View.VISIBLE
             btnExplorar.visibility = View.VISIBLE
+            val puedeSync = peer.activo && !MotorSincronizacion.estaSincronizando()
+            btnSincronizar.isEnabled = puedeSync
+            btnSincronizar.alpha = if (puedeSync) 1f else 0.5f
+            btnSincronizar.setOnClickListener {
+                ejecutarSyncEnFondo {
+                    MotorSincronizacion.sincronizarClienteDesdeServidor(applicationContext, peer, "Servidor")
+                }
+            }
             btnExplorar.setOnClickListener {
                 val intent = Intent(this, ActividadExploradorRemoto::class.java).apply {
                     putExtra(ActividadExploradorRemoto.EXTRA_ID_CLIENTE, peer.idDispositivo)
@@ -1112,6 +1157,8 @@ class ActividadPrincipal : Activity() {
             }
         } else {
             txtRol.text = "SERVIDOR vinculado · Este teléfono es CLIENTE"
+            filaAcciones.visibility = View.GONE
+            btnSincronizar.visibility = View.GONE
             btnExplorar.visibility = View.GONE
         }
 
@@ -1126,6 +1173,7 @@ class ActividadPrincipal : Activity() {
         swActivo.setOnCheckedChangeListener { _, activo ->
             db.cambiarEstadoDispositivo(peer.id, activo)
             refrescarCarpetas()
+            refrescarRed()
         }
 
         btnProbar.setOnClickListener {
@@ -1376,18 +1424,37 @@ class ActividadPrincipal : Activity() {
             .show()
     }
 
+    private fun actualizarEstadoBotonesSync(ocupado: Boolean) {
+        btnSincronizarTodo.isEnabled = !ocupado
+        val hayClientesActivos = db.listarClientesActivos().isNotEmpty()
+        val puedeGlobal = !ocupado && hayClientesActivos
+        btnSincronizarServidorGlobal.isEnabled = puedeGlobal
+        btnSincronizarServidorGlobal.alpha = if (puedeGlobal) 1f else 0.55f
+
+        for (i in 0 until contenedorConfianza.childCount) {
+            val item = contenedorConfianza.getChildAt(i)
+            val btnSyncCli = item.findViewById<Button?>(R.id.btnSincronizarCliente) ?: continue
+            val swCli = item.findViewById<Switch?>(R.id.swDispositivoActivo)
+            val activo = swCli?.isChecked ?: true
+            val habilitado = !ocupado && activo
+            btnSyncCli.isEnabled = habilitado
+            btnSyncCli.alpha = if (habilitado) 1f else 0.5f
+        }
+    }
+
     private fun actualizarBarraProgresoSync() {
         val p = MotorSincronizacion.progresoActual
+        val ocupado = MotorSincronizacion.estaSincronizando()
         if (!p.enCurso) {
             tarjetaProgresoSync.visibility = View.GONE
             progresoSync.visibility = View.GONE
-            btnSincronizarTodo.isEnabled = true
+            actualizarEstadoBotonesSync(ocupado)
             return
         }
 
         tarjetaProgresoSync.visibility = View.VISIBLE
         progresoSync.visibility = View.GONE
-        btnSincronizarTodo.isEnabled = false
+        actualizarEstadoBotonesSync(ocupado = true)
 
         barraProgresoSync.isIndeterminate = p.indeterminado
         if (!p.indeterminado) {
@@ -1419,7 +1486,7 @@ class ActividadPrincipal : Activity() {
         txtProgresoArchivo.visibility = View.GONE
         btnCancelarSync.isEnabled = true
         btnCancelarSync.text = "Cancelar"
-        btnSincronizarTodo.isEnabled = false
+        actualizarEstadoBotonesSync(ocupado = true)
 
         ejecutor.execute {
             val res = tarea()

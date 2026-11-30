@@ -205,6 +205,9 @@ object ServidorSyncLan {
                         "GET_FILE_RANGE" -> atenderRangoArchivo(context, cabecera, salida)
                         "DELETE_FILE" -> atenderEliminarArchivo(context, cabecera, salida)
                         "RENAME_FILE" -> atenderRenombrarArchivo(context, cabecera, salida)
+                        "TRIGGER_SYNC" -> atenderDispararSyncDesdeServidor(context, cabecera, ipRemota, salida)
+                        "GET_SYNC_STATUS" -> atenderEstadoSyncParaServidor(context, cabecera, salida)
+                        "CANCEL_SYNC" -> atenderCancelarSyncDesdeServidor(context, cabecera, salida)
                         else -> responderError(salida, "Acción no reconocida.")
                     }
                 } catch (e: Exception) {
@@ -355,6 +358,8 @@ object ServidorSyncLan {
         val mimeType = cabecera.optString("mimeType", "application/octet-stream")
         val tamano = cabecera.optLong("tamano", 0L)
         val ultimaMod = cabecera.optLong("ultimaModificacion", 0L)
+        val indiceArchivo = cabecera.optInt("indiceArchivo", 0)
+        val totalArchivos = cabecera.optInt("totalArchivos", 0)
 
         val extraFirma = "$carpetaRemota|$rutaRelativa|$tamano"
         val peer = autenticarPeer(context, cabecera, "UPLOAD_FILE", extraFirma) ?: run {
@@ -379,18 +384,67 @@ object ServidorSyncLan {
         val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
         val nombreClienteSeguro = ProtocoloLan.sanitizarSegmento(peer.nombre)
         val nombreCarpetaSeguro = ProtocoloLan.sanitizarSegmento(carpetaRemota)
+        val nombreArchivo = rutaRelativa.substringAfterLast('/').ifBlank { rutaRelativa }
 
-        val bytesEscritos = guardarArchivoEnRecepcionServidor(
+        MotorSincronizacion.notificarRecepcionPasiva(
             context = context,
-            nombreCliente = nombreClienteSeguro,
-            carpetaDestino = nombreCarpetaSeguro,
-            rutaRelativa = rutaRelativa,
-            mimeType = mimeType,
-            ultimaModificacion = ultimaMod,
-            lector = { streamSalida ->
-                CriptoLan.recibirFlujoCifrado(entrada, streamSalida, claveBytes)
-            }
+            nombreCliente = peer.nombre,
+            carpetaRemota = carpetaRemota,
+            nombreArchivo = nombreArchivo,
+            indiceArchivo = indiceArchivo,
+            totalArchivos = totalArchivos,
+            bytesRecibidosArchivo = 0L,
+            tamanoArchivo = tamano
         )
+
+        val bytesEscritos = try {
+            guardarArchivoEnRecepcionServidor(
+                context = context,
+                nombreCliente = nombreClienteSeguro,
+                carpetaDestino = nombreCarpetaSeguro,
+                rutaRelativa = rutaRelativa,
+                mimeType = mimeType,
+                ultimaModificacion = ultimaMod,
+                lector = { streamSalida ->
+                    var acumulados = 0L
+                    val contador = object : OutputStream() {
+                        override fun write(b: Int) {
+                            streamSalida.write(b)
+                            acumulados++
+                        }
+
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            streamSalida.write(b, off, len)
+                            acumulados += len
+                            MotorSincronizacion.notificarRecepcionPasiva(
+                                context = context,
+                                nombreCliente = peer.nombre,
+                                carpetaRemota = carpetaRemota,
+                                nombreArchivo = nombreArchivo,
+                                indiceArchivo = indiceArchivo,
+                                totalArchivos = totalArchivos,
+                                bytesRecibidosArchivo = acumulados,
+                                tamanoArchivo = tamano
+                            )
+                        }
+
+                        override fun flush() {
+                            streamSalida.flush()
+                        }
+                    }
+                    CriptoLan.recibirFlujoCifrado(entrada, contador, claveBytes)
+                }
+            )
+        } finally {
+            MotorSincronizacion.notificarFinArchivoRecepcionPasiva(
+                context = context,
+                nombreCliente = peer.nombre,
+                carpetaRemota = carpetaRemota,
+                nombreArchivo = nombreArchivo,
+                indiceArchivo = indiceArchivo,
+                totalArchivos = totalArchivos
+            )
+        }
 
         db.marcarUltimaConexionDispositivo(peer.idDispositivo)
         db.registrarEvento("RECIBIDO", "${peer.nombre} → $carpetaRemota/$rutaRelativa (${bytesEscritos / 1024L} KB)")
@@ -402,6 +456,90 @@ object ServidorSyncLan {
                 put("estado", "UPLOAD_OK")
                 put("bytes", bytesEscritos)
             }
+        )
+    }
+
+    // --- Control remoto de sincronización en CLIENTE solicitado por su SERVIDOR ---
+
+    private fun atenderDispararSyncDesdeServidor(
+        context: Context,
+        cabecera: JSONObject,
+        ipRemota: String,
+        salida: DataOutputStream
+    ) {
+        val peer = autenticarServidorRemoto(context, cabecera, "TRIGGER_SYNC", "") ?: run {
+            responderError(salida, "Solo un Servidor autorizado puede iniciar la sincronización en este Cliente.")
+            return
+        }
+        val db = BaseDatosSync.obtener(context)
+        db.actualizarDireccionDispositivo(
+            peer.idDispositivo,
+            ipRemota,
+            cabecera.optInt("puerto", peer.puerto),
+            cabecera.optString("nombre", peer.nombre)
+        )
+        db.marcarUltimaConexionDispositivo(peer.idDispositivo)
+
+        val (iniciada, sesionId) = MotorSincronizacion.iniciarSyncHaciaServidorEnFondo(
+            context = context.applicationContext,
+            idServidor = peer.idDispositivo,
+            origen = "Servidor (${peer.nombre})"
+        )
+
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", if (iniciada) "SYNC_STARTED" else "ALREADY_RUNNING")
+                put("sesionId", sesionId)
+            }
+        )
+    }
+
+    private fun atenderEstadoSyncParaServidor(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        autenticarServidorRemoto(context, cabecera, "GET_SYNC_STATUS", "") ?: run {
+            responderError(salida, "No autorizado para consultar el estado de sincronización.")
+            return
+        }
+        val estado = MotorSincronizacion.obtenerInstantaneaSyncRemota()
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "SYNC_STATUS_OK")
+                put("enCurso", estado.enCurso)
+                put("indeterminado", estado.indeterminado)
+                put("porcentaje", estado.porcentaje)
+                put("procesados", estado.procesados)
+                put("totalArchivos", estado.totalArchivos)
+                put("archivoActual", estado.archivoActual)
+                put("detalle", estado.detalle)
+                put("cancelando", estado.cancelando)
+                put("sesionId", estado.sesionId)
+                put("ultimoResumen", estado.ultimoResumen)
+                put("ultimosSubidos", estado.ultimosSubidos)
+                put("ultimosActualizados", estado.ultimosActualizados)
+                put("ultimosErrores", estado.ultimosErrores)
+                put("ultimoCancelado", estado.ultimoCancelado)
+            }
+        )
+    }
+
+    private fun atenderCancelarSyncDesdeServidor(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        autenticarServidorRemoto(context, cabecera, "CANCEL_SYNC", "") ?: run {
+            responderError(salida, "No autorizado para cancelar la sincronización.")
+            return
+        }
+        MotorSincronizacion.solicitarCancelacion(context.applicationContext)
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().put("estado", "CANCEL_OK")
         )
     }
 

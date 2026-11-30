@@ -527,10 +527,10 @@ class ActividadExploradorRemoto : Activity() {
             .setItems(etiquetas) { _, idx ->
                 mostrarOpcionesCarpetaCliente(carpetas[idx])
             }
-            .setNeutralButton("Enviar Servidor → Cliente") { _, _ ->
+            .setNeutralButton("Sincronizar ahora") { _, _ ->
                 progreso.visibility = View.VISIBLE
                 ejecutorAcciones.execute {
-                    val res = MotorSincronizacion.sincronizarServidorHaciaCliente(applicationContext, cliente, "Servidor")
+                    val res = MotorSincronizacion.sincronizarClienteDesdeServidor(applicationContext, cliente, "Servidor")
                     runOnUiThread {
                         progreso.visibility = View.GONE
                         Toast.makeText(this, res.mensaje, Toast.LENGTH_LONG).show()

@@ -21,7 +21,31 @@ import com.ea.synchide.red.ProtocoloLan
 import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.red.TransferenciaCanceladaException
 import com.ea.synchide.widget.WidgetAcceso
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Instantánea del estado de sincronización de un Cliente para consultas GET_SYNC_STATUS del Servidor.
+ */
+data class InstantaneaSyncRemota(
+    val enCurso: Boolean,
+    val indeterminado: Boolean,
+    val porcentaje: Int,
+    val procesados: Int,
+    val totalArchivos: Int,
+    val archivoActual: String,
+    val detalle: String,
+    val cancelando: Boolean,
+    val sesionId: Long,
+    val ultimoResumen: String,
+    val ultimosSubidos: Int,
+    val ultimosActualizados: Int,
+    val ultimosErrores: Int,
+    val ultimoCancelado: Boolean
+)
 
 /**
  * Motor central de sincronización local Wi-Fi:
@@ -37,9 +61,16 @@ object MotorSincronizacion {
     const val ACCION_PROGRESO_SYNC = "com.ea.synchide.ACCION_PROGRESO_SYNC"
 
     private const val INTERVALO_MIN_BROADCAST_MS = 180L
+    private const val INTERVALO_SONDEO_REMOTO_MS = 400L
+    private const val MAX_FALLOS_SONDEO_CONSECUTIVOS = 4
+    private const val LIMPIEZA_PASIVA_INACTIVIDAD_MS = 2_400L
 
     private val enEjecucion = AtomicBoolean(false)
     private val cancelacionSolicitada = AtomicBoolean(false)
+    private val sesionRemotaActual = AtomicLong(0L)
+    private val ejecutorSyncRemota = Executors.newSingleThreadExecutor()
+    private val ejecutorCancelacionRemota = Executors.newSingleThreadExecutor()
+    private val programadorPasivo = Executors.newSingleThreadScheduledExecutor()
 
     @Volatile
     var progresoActual: ProgresoSincronizacion = ProgresoSincronizacion()
@@ -48,21 +79,547 @@ object MotorSincronizacion {
     @Volatile
     private var ultimoBroadcastProgresoMs: Long = 0L
 
+    @Volatile
+    private var ultimoResultadoCliente: ResultadoSincronizacion = ResultadoSincronizacion()
+
+    @Volatile
+    private var clienteRemotoActivo: DispositivoConfianza? = null
+
+    @Volatile
+    private var nombreClientePasivoActivo: String = ""
+
+    @Volatile
+    private var tareaLimpiezaPasiva: ScheduledFuture<*>? = null
+
     fun estaSincronizando(): Boolean = enEjecucion.get()
 
     fun solicitarCancelacion(context: Context) {
-        if (!enEjecucion.get()) return
-        cancelacionSolicitada.set(true)
+        val appCtx = context.applicationContext
+        if (enEjecucion.get()) {
+            cancelacionSolicitada.set(true)
+            emitirProgreso(
+                appCtx,
+                progresoActual.copy(
+                    enCurso = true,
+                    cancelando = true,
+                    detalle = "Cancelando sincronización…"
+                ),
+                forzar = true
+            )
+            ClienteSyncLan.cancelarTransferenciaActiva()
+            val remoto = clienteRemotoActivo
+            if (remoto != null) {
+                ejecutorCancelacionRemota.execute {
+                    try {
+                        ClienteSyncLan.cancelarSyncEnCliente(appCtx, remoto)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return
+        }
+
+        // Si solo había una recepción pasiva visible en el Servidor, solicitar cancelación al Cliente origen
+        if (progresoActual.enCurso && nombreClientePasivoActivo.isNotBlank()) {
+            val nombreObjetivo = nombreClientePasivoActivo
+            emitirProgreso(
+                appCtx,
+                progresoActual.copy(
+                    enCurso = true,
+                    cancelando = true,
+                    detalle = "Cancelando recepción de $nombreObjetivo…"
+                ),
+                forzar = true
+            )
+            ejecutorCancelacionRemota.execute {
+                try {
+                    val peer = BaseDatosSync.obtener(appCtx)
+                        .listarClientesActivos()
+                        .firstOrNull { it.nombre == nombreObjetivo }
+                    if (peer != null) {
+                        ClienteSyncLan.cancelarSyncEnCliente(appCtx, peer)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    limpiarRecepcionPasiva(appCtx)
+                }
+            }
+        }
+    }
+
+    /**
+     * Inicia de forma asíncrona en el Cliente una sincronización hacia el Servidor indicado,
+     * adquiriendo el bloqueo de ejecución de forma síncrona para evitar carreras con GET_SYNC_STATUS.
+     */
+    fun iniciarSyncHaciaServidorEnFondo(
+        context: Context,
+        idServidor: String,
+        origen: String
+    ): Pair<Boolean, Long> {
+        if (!enEjecucion.compareAndSet(false, true)) {
+            return false to sesionRemotaActual.get()
+        }
+        val appCtx = context.applicationContext
+        val sid = sesionRemotaActual.incrementAndGet()
+        cancelacionSolicitada.set(false)
+        cancelarLimpiezaPasiva()
         emitirProgreso(
-            context.applicationContext,
-            progresoActual.copy(
+            appCtx,
+            ProgresoSincronizacion(
                 enCurso = true,
-                cancelando = true,
-                detalle = "Cancelando sincronización…"
+                indeterminado = true,
+                detalle = "Iniciando sincronización solicitada por el Servidor…"
             ),
             forzar = true
         )
-        ClienteSyncLan.cancelarTransferenciaActiva()
+
+        ejecutorSyncRemota.execute {
+            try {
+                val db = BaseDatosSync.obtener(appCtx)
+                val carpetas = db.listarCarpetasActivas()
+                val servidor = db.obtenerDispositivoPorIdRemoto(idServidor)
+                    ?: db.listarServidoresActivos().firstOrNull()
+
+                val resultado = when {
+                    servidor == null -> ResultadoSincronizacion(
+                        errores = 1,
+                        mensaje = "Servidor solicitante no encontrado en el cliente."
+                    )
+                    carpetas.isEmpty() -> ResultadoSincronizacion(
+                        mensaje = "El cliente no tiene carpetas activas configuradas."
+                    )
+                    else -> ejecutarClienteAServidor(
+                        context = appCtx,
+                        carpetas = carpetas,
+                        servidores = listOf(servidor),
+                        origen = origen,
+                        ignorarRestricciones = true,
+                        yaAdquirioBloqueo = true
+                    )
+                }
+                ultimoResultadoCliente = resultado
+            } catch (e: Exception) {
+                ultimoResultadoCliente = ResultadoSincronizacion(
+                    errores = 1,
+                    mensaje = e.message ?: "Error al ejecutar sincronización remota."
+                )
+            } finally {
+                if (enEjecucion.get()) {
+                    finalizarProgreso(appCtx)
+                }
+            }
+        }
+        return true to sid
+    }
+
+    /**
+     * Devuelve el estado actual de sincronización del Cliente para responder a GET_SYNC_STATUS.
+     */
+    fun obtenerInstantaneaSyncRemota(): InstantaneaSyncRemota {
+        val p = progresoActual
+        val res = ultimoResultadoCliente
+        val activa = enEjecucion.get() || p.enCurso
+        return InstantaneaSyncRemota(
+            enCurso = activa,
+            indeterminado = p.indeterminado,
+            porcentaje = p.porcentaje,
+            procesados = p.procesados,
+            totalArchivos = p.totalArchivos,
+            archivoActual = p.archivoActual,
+            detalle = p.detalle,
+            cancelando = p.cancelando,
+            sesionId = sesionRemotaActual.get(),
+            ultimoResumen = res.mensaje,
+            ultimosSubidos = res.subidos,
+            ultimosActualizados = res.actualizados,
+            ultimosErrores = res.errores,
+            ultimoCancelado = res.cancelado
+        )
+    }
+
+    /**
+     * Reporta en la barra de progreso del Servidor un archivo recibido por UPLOAD_FILE cuando la
+     * sincronización fue iniciada directamente desde el Cliente (sin interferir con una sync coordinada).
+     */
+    fun notificarRecepcionPasiva(
+        context: Context,
+        nombreCliente: String,
+        carpetaRemota: String,
+        nombreArchivo: String,
+        indiceArchivo: Int,
+        totalArchivos: Int,
+        bytesRecibidosArchivo: Long,
+        tamanoArchivo: Long
+    ) {
+        if (enEjecucion.get()) return
+        val appCtx = context.applicationContext
+        nombreClientePasivoActivo = nombreCliente
+
+        val indeterminado: Boolean
+        val porcentaje: Int
+        val procesados: Int
+        if (totalArchivos > 0 && indiceArchivo > 0) {
+            indeterminado = false
+            val completadosPrevios = (indiceArchivo - 1).coerceIn(0, totalArchivos)
+            val fraccionActual = if (tamanoArchivo > 0L) {
+                (bytesRecibidosArchivo.coerceIn(0L, tamanoArchivo).toDouble() / tamanoArchivo.toDouble())
+            } else {
+                0.0
+            }
+            porcentaje = (((completadosPrevios + fraccionActual) * 100.0) / totalArchivos.toDouble())
+                .toInt()
+                .coerceIn(0, 100)
+            procesados = completadosPrevios
+        } else if (tamanoArchivo > 0L) {
+            indeterminado = false
+            porcentaje = ((bytesRecibidosArchivo.coerceIn(0L, tamanoArchivo) * 100L) / tamanoArchivo)
+                .toInt()
+                .coerceIn(0, 100)
+            procesados = 0
+        } else {
+            indeterminado = true
+            porcentaje = 0
+            procesados = 0
+        }
+
+        emitirProgreso(
+            appCtx,
+            ProgresoSincronizacion(
+                enCurso = true,
+                indeterminado = indeterminado,
+                porcentaje = porcentaje,
+                procesados = procesados,
+                totalArchivos = totalArchivos.coerceAtLeast(0),
+                archivoActual = nombreArchivo,
+                detalle = "Recibiendo de $nombreCliente ($carpetaRemota)",
+                cancelando = false
+            ),
+            forzar = bytesRecibidosArchivo == 0L
+        )
+        reprogramarLimpiezaPasiva(appCtx, LIMPIEZA_PASIVA_INACTIVIDAD_MS)
+    }
+
+    /**
+     * Marca la finalización de un archivo recibido pasivamente y programa la limpieza automática
+     * de la barra cuando termina el lote o cesan las llegadas.
+     */
+    fun notificarFinArchivoRecepcionPasiva(
+        context: Context,
+        nombreCliente: String,
+        carpetaRemota: String,
+        nombreArchivo: String,
+        indiceArchivo: Int,
+        totalArchivos: Int
+    ) {
+        if (enEjecucion.get()) return
+        val appCtx = context.applicationContext
+        val esUltimo = totalArchivos > 0 && indiceArchivo >= totalArchivos
+        if (totalArchivos > 0 && indiceArchivo > 0) {
+            val hechos = indiceArchivo.coerceIn(0, totalArchivos)
+            emitirProgreso(
+                appCtx,
+                ProgresoSincronizacion(
+                    enCurso = true,
+                    indeterminado = false,
+                    porcentaje = ((hechos * 100) / totalArchivos).coerceIn(0, 100),
+                    procesados = hechos,
+                    totalArchivos = totalArchivos,
+                    archivoActual = nombreArchivo,
+                    detalle = if (esUltimo) {
+                        "Recepción completada desde $nombreCliente"
+                    } else {
+                        "Recibiendo de $nombreCliente ($carpetaRemota)"
+                    },
+                    cancelando = false
+                ),
+                forzar = true
+            )
+        }
+        reprogramarLimpiezaPasiva(appCtx, if (esUltimo) 700L else LIMPIEZA_PASIVA_INACTIVIDAD_MS)
+    }
+
+    private fun reprogramarLimpiezaPasiva(appCtx: Context, retrasoMs: Long) {
+        cancelarLimpiezaPasiva()
+        tareaLimpiezaPasiva = programadorPasivo.schedule({
+            if (!enEjecucion.get()) {
+                limpiarRecepcionPasiva(appCtx)
+            }
+        }, retrasoMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun cancelarLimpiezaPasiva() {
+        try {
+            tareaLimpiezaPasiva?.cancel(false)
+        } catch (_: Exception) {
+        }
+        tareaLimpiezaPasiva = null
+    }
+
+    private fun limpiarRecepcionPasiva(appCtx: Context) {
+        cancelarLimpiezaPasiva()
+        nombreClientePasivoActivo = ""
+        if (!enEjecucion.get()) {
+            emitirProgreso(appCtx, ProgresoSincronizacion(enCurso = false), forzar = true)
+            notificarCambiosUi(appCtx)
+        }
+    }
+
+    /**
+     * Inicia desde el Servidor la sincronización completa con todos los Clientes vinculados activos:
+     * primero dispara Cliente → Servidor con seguimiento en vivo y después envía Servidor → Cliente.
+     */
+    fun sincronizarTodosDesdeServidor(
+        context: Context,
+        origen: String = "Servidor"
+    ): ResultadoSincronizacion {
+        val clientes = BaseDatosSync.obtener(context).listarClientesActivos()
+        if (clientes.isEmpty()) {
+            val msg = "No hay clientes activos vinculados para sincronizar."
+            return ResultadoSincronizacion(errores = 1, mensaje = msg)
+        }
+        return ejecutarSincronizacionDesdeServidor(context, clientes, origen)
+    }
+
+    /**
+     * Inicia desde el Servidor la sincronización completa con un Cliente vinculado concreto:
+     * primero dispara Cliente → Servidor con seguimiento en vivo y después envía Servidor → Cliente.
+     */
+    fun sincronizarClienteDesdeServidor(
+        context: Context,
+        clienteBase: DispositivoConfianza,
+        origen: String = "Servidor"
+    ): ResultadoSincronizacion {
+        val cli = BaseDatosSync.obtener(context).obtenerDispositivoPorIdRemoto(clienteBase.idDispositivo)
+            ?: clienteBase
+        return ejecutarSincronizacionDesdeServidor(context, listOf(cli), origen)
+    }
+
+    private fun ejecutarSincronizacionDesdeServidor(
+        context: Context,
+        clientes: List<DispositivoConfianza>,
+        origen: String
+    ): ResultadoSincronizacion {
+        if (!enEjecucion.compareAndSet(false, true)) {
+            return ResultadoSincronizacion(mensaje = "Ya hay una sincronización en curso.")
+        }
+        cancelacionSolicitada.set(false)
+        cancelarLimpiezaPasiva()
+        nombreClientePasivoActivo = ""
+
+        val appCtx = context.applicationContext
+        val prefs = PreferenciasSeguras(appCtx)
+        val db = BaseDatosSync.obtener(appCtx)
+
+        emitirProgreso(
+            appCtx,
+            ProgresoSincronizacion(
+                enCurso = true,
+                indeterminado = true,
+                detalle = "Preparando sincronización con ${clientes.size} cliente(s)…"
+            ),
+            forzar = true
+        )
+
+        try {
+            val fallo = comprobarRestricciones(appCtx, prefs, ignorarRestricciones = true)
+            if (fallo != null) {
+                return ResultadoSincronizacion(errores = 1, mensaje = fallo)
+            }
+
+            DescubridorLan.enviarSondaUdp(appCtx)
+
+            var totalRecibidos = 0
+            var totalActualizados = 0
+            var totalEnviados = 0
+            var totalErrores = 0
+            var clientesInalcanzables = 0
+            var cancelado = false
+
+            for (cliBase in clientes) {
+                if (cancelacionSolicitada.get()) {
+                    cancelado = true
+                    break
+                }
+                val cli = db.obtenerDispositivoPorIdRemoto(cliBase.idDispositivo) ?: cliBase
+
+                // Fase 1: disparar y monitorizar Cliente → Servidor
+                emitirProgreso(
+                    appCtx,
+                    ProgresoSincronizacion(
+                        enCurso = true,
+                        indeterminado = true,
+                        detalle = "Conectando con ${cli.nombre}…",
+                        cancelando = cancelacionSolicitada.get()
+                    ),
+                    forzar = true
+                )
+
+                var clienteAccesible = true
+                clienteRemotoActivo = cli
+                try {
+                    val disparo = try {
+                        ClienteSyncLan.solicitarSincronizacionACliente(appCtx, cli)
+                    } catch (e: Exception) {
+                        clienteAccesible = false
+                        clientesInalcanzables++
+                        totalErrores++
+                        val err = e.message ?: "sin respuesta"
+                        db.registrarEvento(
+                            "AVISO",
+                            "[$origen] ${cli.nombre} no respondió ($err). Abre SyncHide en el cliente o desactiva restricciones de batería."
+                        )
+                        null
+                    }
+
+                    if (disparo != null) {
+                        var fallosConsecutivos = 0
+                        var cancelacionRemotaEnviada = false
+                        while (true) {
+                            if (cancelacionSolicitada.get() && !cancelacionRemotaEnviada) {
+                                cancelacionRemotaEnviada = true
+                                try {
+                                    ClienteSyncLan.cancelarSyncEnCliente(appCtx, cli)
+                                } catch (_: Exception) {
+                                }
+                            }
+
+                            val estado = try {
+                                val st = ClienteSyncLan.consultarEstadoSyncCliente(appCtx, cli)
+                                fallosConsecutivos = 0
+                                st
+                            } catch (e: Exception) {
+                                fallosConsecutivos++
+                                if (fallosConsecutivos >= MAX_FALLOS_SONDEO_CONSECUTIVOS) {
+                                    totalErrores++
+                                    clienteAccesible = false
+                                    db.registrarEvento(
+                                        "ERROR",
+                                        "[$origen] Se perdió la conexión con ${cli.nombre} al consultar el progreso: ${e.message ?: "red"}"
+                                    )
+                                    break
+                                }
+                                try {
+                                    Thread.sleep(INTERVALO_SONDEO_REMOTO_MS)
+                                } catch (_: InterruptedException) {
+                                    break
+                                }
+                                continue
+                            }
+
+                            val detalleMostrar = if (estado.detalle.isNotBlank()) {
+                                "Recibiendo de ${cli.nombre}: ${estado.detalle}"
+                            } else {
+                                "Recibiendo de ${cli.nombre}…"
+                            }
+                            emitirProgreso(
+                                appCtx,
+                                ProgresoSincronizacion(
+                                    enCurso = true,
+                                    indeterminado = estado.indeterminado,
+                                    porcentaje = estado.porcentaje,
+                                    procesados = estado.procesados,
+                                    totalArchivos = estado.totalArchivos,
+                                    archivoActual = estado.archivoActual,
+                                    detalle = detalleMostrar,
+                                    cancelando = cancelacionSolicitada.get() || estado.cancelando
+                                ),
+                                forzar = true
+                            )
+
+                            if (!estado.enCurso) {
+                                totalRecibidos += estado.ultimosSubidos
+                                totalActualizados += estado.ultimosActualizados
+                                totalErrores += estado.ultimosErrores
+                                if (estado.ultimoCancelado || cancelacionSolicitada.get()) {
+                                    cancelado = true
+                                }
+                                break
+                            }
+
+                            try {
+                                Thread.sleep(INTERVALO_SONDEO_REMOTO_MS)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                        }
+                    }
+                } finally {
+                    clienteRemotoActivo = null
+                }
+
+                if (cancelado || cancelacionSolicitada.get()) {
+                    cancelado = true
+                    break
+                }
+
+                // Fase 2: enviar carpetas SERVIDOR_A_CLIENTE y BIDIRECCIONAL hacia el Cliente
+                if (clienteAccesible) {
+                    val resPush = ejecutarEnvioServidorAClienteInterno(
+                        appCtx = appCtx,
+                        clienteBase = cli,
+                        origen = origen,
+                        ignorarRestricciones = true,
+                        registrarResumenIndividual = false
+                    )
+                    totalEnviados += resPush.subidos
+                    totalErrores += resPush.errores
+                    if (resPush.cancelado) {
+                        cancelado = true
+                        break
+                    }
+                }
+            }
+
+            val transferidos = totalRecibidos + totalActualizados + totalEnviados
+            val resumen = if (cancelado) {
+                "Sincronización cancelada (recibidos: ${totalRecibidos + totalActualizados}, enviados: $totalEnviados)."
+            } else {
+                buildString {
+                    if (totalRecibidos + totalActualizados > 0) {
+                        append("Recibidos: ").append(totalRecibidos + totalActualizados)
+                    }
+                    if (totalEnviados > 0) {
+                        if (isNotEmpty()) append(", ")
+                        append("enviados: ").append(totalEnviados)
+                    }
+                    if (isEmpty() && totalErrores == 0) {
+                        append("Todo al día")
+                    }
+                    if (clientesInalcanzables > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("$clientesInalcanzables cliente(s) sin respuesta")
+                    } else if (totalErrores > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("$totalErrores error(es)")
+                    }
+                }
+            }
+
+            prefs.ultimaSyncGlobal = System.currentTimeMillis()
+            prefs.ultimoResumenGlobal = resumen
+            val tipoFinal = when {
+                cancelado -> "CANCELADO"
+                totalErrores > 0 -> "AVISO"
+                else -> "SYNC"
+            }
+            db.registrarEvento(tipoFinal, "[$origen] $resumen")
+            notificarCambiosUi(appCtx)
+            return ResultadoSincronizacion(
+                subidos = transferidos,
+                actualizados = totalActualizados,
+                errores = totalErrores,
+                mensaje = resumen,
+                cancelado = cancelado
+            )
+        } catch (e: Exception) {
+            val msg = e.message ?: "Error al sincronizar desde el Servidor."
+            db.registrarEvento("ERROR", "[$origen] $msg")
+            notificarCambiosUi(appCtx)
+            return ResultadoSincronizacion(errores = 1, mensaje = msg)
+        } finally {
+            clienteRemotoActivo = null
+            finalizarProgreso(appCtx)
+        }
     }
 
     /**
@@ -163,8 +720,28 @@ object MotorSincronizacion {
             return ResultadoSincronizacion(mensaje = "Ya hay una sincronización en curso.")
         }
         cancelacionSolicitada.set(false)
-
+        cancelarLimpiezaPasiva()
         val appCtx = context.applicationContext
+        return try {
+            ejecutarEnvioServidorAClienteInterno(
+                appCtx = appCtx,
+                clienteBase = clienteBase,
+                origen = origen,
+                ignorarRestricciones = ignorarRestricciones,
+                registrarResumenIndividual = true
+            )
+        } finally {
+            finalizarProgreso(appCtx)
+        }
+    }
+
+    private fun ejecutarEnvioServidorAClienteInterno(
+        appCtx: Context,
+        clienteBase: DispositivoConfianza,
+        origen: String,
+        ignorarRestricciones: Boolean,
+        registrarResumenIndividual: Boolean
+    ): ResultadoSincronizacion {
         val prefs = PreferenciasSeguras(appCtx)
         val db = BaseDatosSync.obtener(appCtx)
         val filtro = FiltroExclusion.desdeTexto(prefs.patronesExcluidos, prefs.directoriosExcluidos)
@@ -174,7 +751,8 @@ object MotorSincronizacion {
             ProgresoSincronizacion(
                 enCurso = true,
                 indeterminado = true,
-                detalle = "Consultando carpetas de ${clienteBase.nombre}…"
+                detalle = "Consultando carpetas de ${clienteBase.nombre}…",
+                cancelando = cancelacionSolicitada.get()
             ),
             forzar = true
         )
@@ -301,23 +879,23 @@ object MotorSincronizacion {
                 "Servidor → ${cliente.nombre}: $enviados archivo(s) enviados" +
                     if (errores > 0) ", $errores error(es)" else ""
             }
-            prefs.ultimaSyncGlobal = System.currentTimeMillis()
-            prefs.ultimoResumenGlobal = msg
-            val tipoFinal = when {
-                cancelado -> "CANCELADO"
-                errores > 0 -> "AVISO"
-                else -> "SYNC"
+            if (registrarResumenIndividual) {
+                prefs.ultimaSyncGlobal = System.currentTimeMillis()
+                prefs.ultimoResumenGlobal = msg
+                val tipoFinal = when {
+                    cancelado -> "CANCELADO"
+                    errores > 0 -> "AVISO"
+                    else -> "SYNC"
+                }
+                db.registrarEvento(tipoFinal, "[$origen] $msg")
+                notificarCambiosUi(appCtx)
             }
-            db.registrarEvento(tipoFinal, "[$origen] $msg")
-            notificarCambiosUi(appCtx)
             return ResultadoSincronizacion(subidos = enviados, errores = errores, mensaje = msg, cancelado = cancelado)
         } catch (e: Exception) {
             val msg = e.message ?: "Error sincronizando hacia ${clienteBase.nombre}."
             db.registrarEvento("ERROR", "[$origen] $msg")
             notificarCambiosUi(appCtx)
             return ResultadoSincronizacion(errores = 1, mensaje = msg)
-        } finally {
-            finalizarProgreso(appCtx)
         }
     }
 
@@ -332,12 +910,16 @@ object MotorSincronizacion {
         carpetas: List<CarpetaSincronizacion>,
         servidores: List<DispositivoConfianza>,
         origen: String,
-        ignorarRestricciones: Boolean
+        ignorarRestricciones: Boolean,
+        yaAdquirioBloqueo: Boolean = false
     ): ResultadoSincronizacion {
-        if (!enEjecucion.compareAndSet(false, true)) {
-            return ResultadoSincronizacion(mensaje = "Ya hay una sincronización en curso.")
+        if (!yaAdquirioBloqueo) {
+            if (!enEjecucion.compareAndSet(false, true)) {
+                return ResultadoSincronizacion(mensaje = "Ya hay una sincronización en curso.")
+            }
+            cancelacionSolicitada.set(false)
         }
-        cancelacionSolicitada.set(false)
+        cancelarLimpiezaPasiva()
 
         val appCtx = context.applicationContext
         val prefs = PreferenciasSeguras(appCtx)
@@ -360,13 +942,17 @@ object MotorSincronizacion {
                     it.direccionSync == DireccionSync.BIDIRECCIONAL
             }
             if (elegibles.isEmpty()) {
-                return ResultadoSincronizacion(mensaje = "No hay carpetas configuradas para enviar al Servidor.")
+                val resVacio = ResultadoSincronizacion(mensaje = "No hay carpetas configuradas para enviar al Servidor.")
+                ultimoResultadoCliente = resVacio
+                return resVacio
             }
 
             val falloRestriccion = comprobarRestricciones(appCtx, prefs, ignorarRestricciones)
             if (falloRestriccion != null) {
                 db.registrarEvento("OMITIDO", "[$origen] $falloRestriccion")
-                return ResultadoSincronizacion(mensaje = falloRestriccion)
+                val resOmitido = ResultadoSincronizacion(mensaje = falloRestriccion)
+                ultimoResultadoCliente = resOmitido
+                return resOmitido
             }
 
             DescubridorLan.enviarSondaUdp(appCtx)
@@ -521,7 +1107,9 @@ object MotorSincronizacion {
                                             ),
                                             forzar = false
                                         )
-                                    }
+                                    },
+                                    indiceArchivo = procesadosGlobal + 1,
+                                    totalArchivos = totalPendientesGlobal
                                 )
 
                                 db.guardarRegistroArchivo(
@@ -617,7 +1205,7 @@ object MotorSincronizacion {
             db.registrarEvento(tipoFinal, "[$origen] $resumen")
 
             notificarCambiosUi(appCtx)
-            return ResultadoSincronizacion(
+            val resultado = ResultadoSincronizacion(
                 subidos = totalSubidos,
                 actualizados = totalActualizados,
                 omitidos = totalOmitidos,
@@ -625,11 +1213,15 @@ object MotorSincronizacion {
                 mensaje = resumen,
                 cancelado = cancelado
             )
+            ultimoResultadoCliente = resultado
+            return resultado
         } catch (e: Exception) {
             val msg = e.message ?: "Error inesperado durante la sincronización Wi-Fi."
             db.registrarEvento("ERROR", "[$origen] $msg")
             notificarCambiosUi(appCtx)
-            return ResultadoSincronizacion(errores = 1, mensaje = msg)
+            val resultado = ResultadoSincronizacion(errores = 1, mensaje = msg)
+            ultimoResultadoCliente = resultado
+            return resultado
         } finally {
             finalizarProgreso(appCtx)
         }
