@@ -330,6 +330,7 @@ object ServidorSyncLan {
             cabecera.optInt("puerto", peer.puerto),
             cabecera.optString("nombre", peer.nombre)
         )
+        GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, true)
         db.marcarUltimaConexionDispositivo(peer.idDispositivo)
 
         val prefs = PreferenciasSeguras(context)
@@ -378,6 +379,7 @@ object ServidorSyncLan {
             cabecera.optInt("puerto", peer.puerto),
             cabecera.optString("nombre", peer.nombre)
         )
+        GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, true)
 
         ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "READY"))
 
@@ -478,6 +480,7 @@ object ServidorSyncLan {
             cabecera.optInt("puerto", peer.puerto),
             cabecera.optString("nombre", peer.nombre)
         )
+        GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, true)
         db.marcarUltimaConexionDispositivo(peer.idDispositivo)
 
         val (iniciada, sesionId) = MotorSincronizacion.iniciarSyncHaciaServidorEnFondo(

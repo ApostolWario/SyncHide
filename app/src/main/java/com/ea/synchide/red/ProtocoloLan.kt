@@ -83,6 +83,14 @@ object GestorVinculacion {
 
     private const val VIGENCIA_CODIGO_MS = 180_000L // 3 minutos
     private const val MAX_FALLOS_CODIGO = 5
+    private const val VIGENCIA_PRESENCIA_CONECTADO_MS = 25_000L
+    private const val VIGENCIA_PRESENCIA_DESCONECTADO_MS = 30_000L
+    private const val VIGENCIA_DESCUBIERTO_EN_LINEA_MS = 30_000L
+
+    private data class EstadoPresencia(
+        val conectado: Boolean,
+        val verificadoEnMs: Long
+    )
 
     @Volatile
     private var codigoActivo: String? = null
@@ -94,6 +102,7 @@ object GestorVinculacion {
     private var fallosActuales: Int = 0
 
     private val descubiertos = ConcurrentHashMap<String, DispositivoDescubierto>()
+    private val presenciasVerificadas = ConcurrentHashMap<String, EstadoPresencia>()
 
     @Synchronized
     fun generarCodigoTemporal(): String {
@@ -149,8 +158,31 @@ object GestorVinculacion {
         return descubiertos.values.sortedByDescending { it.vistoEnMs }
     }
 
-    fun estaEnLinea(idDispositivo: String): Boolean {
-        val d = descubiertos[idDispositivo] ?: return false
-        return System.currentTimeMillis() - d.vistoEnMs < 120_000L
+    fun registrarEstadoConexion(idDispositivo: String, conectado: Boolean) {
+        if (idDispositivo.isBlank()) return
+        presenciasVerificadas[idDispositivo] = EstadoPresencia(
+            conectado = conectado,
+            verificadoEnMs = System.currentTimeMillis()
+        )
     }
+
+    fun estaConectado(idDispositivo: String): Boolean {
+        val ahora = System.currentTimeMillis()
+        val presencia = presenciasVerificadas[idDispositivo]
+        val desc = descubiertos[idDispositivo]
+
+        if (presencia != null) {
+            if (presencia.conectado && (ahora - presencia.verificadoEnMs) < VIGENCIA_PRESENCIA_CONECTADO_MS) {
+                return true
+            }
+            if (!presencia.conectado && (ahora - presencia.verificadoEnMs) < VIGENCIA_PRESENCIA_DESCONECTADO_MS) {
+                return desc != null &&
+                    desc.vistoEnMs > presencia.verificadoEnMs &&
+                    (ahora - desc.vistoEnMs) < VIGENCIA_DESCUBIERTO_EN_LINEA_MS
+            }
+        }
+        return desc != null && (ahora - desc.vistoEnMs) < VIGENCIA_DESCUBIERTO_EN_LINEA_MS
+    }
+
+    fun estaEnLinea(idDispositivo: String): Boolean = estaConectado(idDispositivo)
 }

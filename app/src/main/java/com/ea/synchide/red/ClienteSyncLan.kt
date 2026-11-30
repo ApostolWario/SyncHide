@@ -169,15 +169,64 @@ object ClienteSyncLan {
     }
 
     fun probarConexion(context: Context, peer: DispositivoConfianza): String {
-        val resp = ejecutarSolicitudJson(context, peer, "PING", "")
-        if (resp.optString("estado") != "PONG") {
-            throw IllegalStateException(resp.optString("mensaje", "El dispositivo rechazó la conexión."))
+        return try {
+            val resp = ejecutarSolicitudJson(context, peer, "PING", "")
+            if (resp.optString("estado") != "PONG") {
+                GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, false)
+                throw IllegalStateException(resp.optString("mensaje", "El dispositivo rechazó la conexión."))
+            }
+            val nombre = resp.optString("nombre", peer.nombre)
+            val db = BaseDatosSync.obtener(context)
+            db.actualizarDireccionDispositivo(peer.idDispositivo, peer.ultimaIp, peer.puerto, nombre)
+            db.marcarUltimaConexionDispositivo(peer.idDispositivo)
+            GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, true)
+            "Conectado con $nombre (${peer.rolRemoto.etiqueta} · ${peer.ultimaIp})"
+        } catch (e: Exception) {
+            GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, false)
+            throw e
         }
-        val nombre = resp.optString("nombre", peer.nombre)
-        val db = BaseDatosSync.obtener(context)
-        db.actualizarDireccionDispositivo(peer.idDispositivo, peer.ultimaIp, peer.puerto, nombre)
-        db.marcarUltimaConexionDispositivo(peer.idDispositivo)
-        return "Conectado con $nombre (${peer.rolRemoto.etiqueta} · ${peer.ultimaIp})"
+    }
+
+    /**
+     * Comprueba de forma rápida y silenciosa si un dispositivo vinculado responde a un PING TCP
+     * autenticado, actualizando su estado de presencia en [GestorVinculacion] sin añadir ruido al log.
+     */
+    fun comprobarEnLineaRapido(
+        context: Context,
+        peer: DispositivoConfianza,
+        timeoutMs: Int = 1_500
+    ): Boolean {
+        if (peer.ultimaIp.isBlank() || peer.puerto <= 0) {
+            GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, false)
+            return false
+        }
+        return try {
+            val resp = ejecutarSolicitudJson(
+                context = context,
+                peer = peer,
+                accion = "PING",
+                extraFirma = "",
+                timeoutConexionMs = timeoutMs,
+                timeoutLecturaMs = timeoutMs
+            )
+            val ok = resp.optString("estado") == "PONG"
+            if (ok) {
+                val nombre = resp.optString("nombre", peer.nombre)
+                if (nombre.isNotBlank() && nombre != peer.nombre) {
+                    BaseDatosSync.obtener(context).actualizarDireccionDispositivo(
+                        peer.idDispositivo,
+                        peer.ultimaIp,
+                        peer.puerto,
+                        nombre
+                    )
+                }
+            }
+            GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, ok)
+            ok
+        } catch (_: Exception) {
+            GestorVinculacion.registrarEstadoConexion(peer.idDispositivo, false)
+            false
+        }
     }
 
     /**
@@ -683,6 +732,8 @@ object ClienteSyncLan {
         peer: DispositivoConfianza,
         accion: String,
         extraFirma: String,
+        timeoutConexionMs: Int = TIMEOUT_CONEXION_MS,
+        timeoutLecturaMs: Int = 25_000,
         rellenarCampos: JSONObject.() -> Unit = {}
     ): JSONObject {
         val prefs = PreferenciasSeguras(context)
@@ -693,8 +744,8 @@ object ClienteSyncLan {
         val puertoLocal = if (ServidorSyncLan.puertoActivo > 0) ServidorSyncLan.puertoActivo else prefs.puertoServidorLan
 
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(peer.ultimaIp, peer.puerto), TIMEOUT_CONEXION_MS)
-            socket.soTimeout = 25_000
+            socket.connect(InetSocketAddress(peer.ultimaIp, peer.puerto), timeoutConexionMs)
+            socket.soTimeout = timeoutLecturaMs
 
             val salida = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
             val entrada = DataInputStream(BufferedInputStream(socket.getInputStream()))

@@ -57,7 +57,11 @@ import com.ea.synchide.widget.WidgetAcceso
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pantalla principal de SyncHide: gestión de carpetas locales SAF,
@@ -69,11 +73,15 @@ class ActividadPrincipal : Activity() {
     private lateinit var prefs: PreferenciasSeguras
     private lateinit var db: BaseDatosSync
     private val ejecutor = Executors.newSingleThreadExecutor()
+    private val ejecutorCoordinadorPresencia = Executors.newSingleThreadExecutor()
+    private val ejecutorPresencia = Executors.newFixedThreadPool(4)
+    private val sondeoPresenciaEnCurso = AtomicBoolean(false)
     private val handlerUi = Handler(Looper.getMainLooper())
 
     private var pestanaActual = TAB_CARPETAS
     private var actualizandoControles = false
     private var receptorRegistrado = false
+    private var ultimoMapaPresencia: Map<String, Boolean> = emptyMap()
 
     // Cabecera y pestañas
     private lateinit var txtSubtituloCabecera: TextView
@@ -201,6 +209,15 @@ class ActividadPrincipal : Activity() {
         }
     }
 
+    private val refrescoPresenciaClientes = object : Runnable {
+        override fun run() {
+            if (prefs.rolLocal == RolLocal.SERVIDOR) {
+                sondearPresenciaClientesServidor()
+                handlerUi.postDelayed(this, INTERVALO_SONDEO_PRESENCIA_MS)
+            }
+        }
+    }
+
     private val opcionesIntervalo = listOf(
         15 to "Cada 15 minutos",
         30 to "Cada 30 minutos",
@@ -275,10 +292,15 @@ class ActividadPrincipal : Activity() {
         refrescarTodo()
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         handlerUi.post(refrescoCuentaAtrasCodigo)
+        handlerUi.removeCallbacks(refrescoPresenciaClientes)
+        if (prefs.rolLocal == RolLocal.SERVIDOR) {
+            handlerUi.post(refrescoPresenciaClientes)
+        }
     }
 
     override fun onPause() {
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
+        handlerUi.removeCallbacks(refrescoPresenciaClientes)
         anularReceptorUi()
         if (!prefs.receptorWifiActivo) {
             DescubridorLan.detenerBusqueda()
@@ -294,6 +316,8 @@ class ActividadPrincipal : Activity() {
     override fun onDestroy() {
         handlerUi.removeCallbacksAndMessages(null)
         ejecutor.shutdown()
+        ejecutorCoordinadorPresencia.shutdown()
+        ejecutorPresencia.shutdown()
         super.onDestroy()
     }
 
@@ -1121,6 +1145,9 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun vincularItemConfianza(vista: View, peer: DispositivoConfianza) {
+        vista.tag = peer.idDispositivo
+        val indicadorEstado = vista.findViewById<View>(R.id.indicadorEstadoCliente)
+        val txtEstadoConexion = vista.findViewById<TextView>(R.id.txtEstadoConexionCliente)
         val txtNombre = vista.findViewById<TextView>(R.id.txtNombreConfianza)
         val txtRol = vista.findViewById<TextView>(R.id.txtRolConfianza)
         val txtDetalle = vista.findViewById<TextView>(R.id.txtDetalleConfianza)
@@ -1131,12 +1158,14 @@ class ActividadPrincipal : Activity() {
         val btnProbar = vista.findViewById<Button>(R.id.btnProbarDispositivo)
         val btnRevocar = vista.findViewById<Button>(R.id.btnRevocarDispositivo)
 
-        val enLinea = GestorVinculacion.estaEnLinea(peer.idDispositivo)
-        val etiquetaLinea = if (enLinea) "● En línea" else "○ Sin detectar ahora"
-        txtNombre.text = "${peer.nombre}  $etiquetaLinea"
+        val enLinea = GestorVinculacion.estaConectado(peer.idDispositivo)
 
         if (peer.rolRemoto == RolRemoto.CLIENTE) {
             val carpetaCliente = ProtocoloLan.sanitizarSegmento(peer.nombre)
+            txtNombre.text = peer.nombre
+            indicadorEstado.visibility = View.VISIBLE
+            txtEstadoConexion.visibility = View.VISIBLE
+            aplicarEstadoVisualEsfera(indicadorEstado, txtEstadoConexion, enLinea)
             txtRol.text = "CLIENTE vinculado · Este teléfono es SERVIDOR (carpeta: /$carpetaCliente)"
             filaAcciones.visibility = View.VISIBLE
             btnSincronizar.visibility = View.VISIBLE
@@ -1156,6 +1185,10 @@ class ActividadPrincipal : Activity() {
                 startActivity(intent)
             }
         } else {
+            val etiquetaLinea = if (enLinea) "● En línea" else "○ Sin detectar ahora"
+            txtNombre.text = "${peer.nombre}  $etiquetaLinea"
+            indicadorEstado.visibility = View.GONE
+            txtEstadoConexion.visibility = View.GONE
             txtRol.text = "SERVIDOR vinculado · Este teléfono es CLIENTE"
             filaAcciones.visibility = View.GONE
             btnSincronizar.visibility = View.GONE
@@ -1616,6 +1649,88 @@ class ActividadPrincipal : Activity() {
             .show()
     }
 
+    private fun aplicarEstadoVisualEsfera(
+        indicador: View,
+        etiqueta: TextView,
+        conectado: Boolean
+    ) {
+        indicador.setBackgroundResource(
+            if (conectado) R.drawable.esfera_conectado else R.drawable.esfera_desconectado
+        )
+        indicador.contentDescription = if (conectado) "Conectado" else "Desconectado"
+        etiqueta.text = if (conectado) "Conectado" else "Desconectado"
+        etiqueta.setTextColor(getColor(if (conectado) R.color.verde_ok else R.color.rojo_alerta))
+    }
+
+    private fun sondearPresenciaClientesServidor() {
+        if (!sondeoPresenciaEnCurso.compareAndSet(false, true)) return
+        ejecutorCoordinadorPresencia.execute {
+            try {
+                val clientes = db.listarDispositivosConfianza()
+                    .filter { it.rolRemoto == RolRemoto.CLIENTE }
+                if (clientes.isEmpty()) {
+                    ultimoMapaPresencia = emptyMap()
+                    return@execute
+                }
+
+                DescubridorLan.enviarSondaUdp(applicationContext)
+                val resultados = ConcurrentHashMap<String, Boolean>()
+                val latch = CountDownLatch(clientes.size)
+                for (cli in clientes) {
+                    ejecutorPresencia.execute {
+                        try {
+                            val fresco = db.obtenerDispositivoPorIdRemoto(cli.idDispositivo) ?: cli
+                            val conectado = ClienteSyncLan.comprobarEnLineaRapido(
+                                context = applicationContext,
+                                peer = fresco,
+                                timeoutMs = TIMEOUT_SONDEO_PRESENCIA_MS
+                            )
+                            resultados[cli.idDispositivo] = conectado
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                latch.await(TIMEOUT_SONDEO_PRESENCIA_MS.toLong() + 1_500L, TimeUnit.MILLISECONDS)
+
+                val nuevoMapa = resultados.toMap()
+                if (nuevoMapa != ultimoMapaPresencia) {
+                    ultimoMapaPresencia = nuevoMapa
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            actualizarIndicadoresPresenciaEnUi()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                sondeoPresenciaEnCurso.set(false)
+            }
+        }
+    }
+
+    private fun actualizarIndicadoresPresenciaEnUi() {
+        if (prefs.rolLocal != RolLocal.SERVIDOR) return
+        for (i in 0 until contenedorConfianza.childCount) {
+            val item = contenedorConfianza.getChildAt(i)
+            val idRemoto = item.tag as? String ?: continue
+            val indicador = item.findViewById<View?>(R.id.indicadorEstadoCliente) ?: continue
+            val etiqueta = item.findViewById<TextView?>(R.id.txtEstadoConexionCliente) ?: continue
+            val conectado = GestorVinculacion.estaConectado(idRemoto)
+            aplicarEstadoVisualEsfera(indicador, etiqueta, conectado)
+        }
+
+        val confiables = db.listarDispositivosConfianza().filter { it.rolRemoto == RolRemoto.CLIENTE }
+        val clientesActivos = confiables.filter { it.activo }
+        val enLineaCli = clientesActivos.count { GestorVinculacion.estaConectado(it.idDispositivo) }
+        txtAnilloClientesServidor.text = clientesActivos.size.toString()
+        txtResumenServidorClientes.text = when {
+            confiables.isEmpty() -> "Servidor: sin clientes vinculados"
+            clientesActivos.isEmpty() -> "Servidor: ${confiables.size} cliente(s) en pausa"
+            else -> "Modo Servidor · ${clientesActivos.size} cliente(s) activo(s) ($enLineaCli en línea)"
+        }
+    }
+
     private fun formatearFecha(ms: Long): String {
         return SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(ms))
     }
@@ -1634,5 +1749,7 @@ class ActividadPrincipal : Activity() {
         private const val REQ_SELECCIONAR_CARPETA = 301
         private const val REQ_NOTIFICACIONES = 302
         private const val REQ_CARPETA_RECEPCION = 303
+        private const val INTERVALO_SONDEO_PRESENCIA_MS = 8_000L
+        private const val TIMEOUT_SONDEO_PRESENCIA_MS = 1_500
     }
 }
