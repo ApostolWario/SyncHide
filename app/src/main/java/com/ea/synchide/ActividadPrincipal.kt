@@ -82,6 +82,7 @@ class ActividadPrincipal : Activity() {
     private lateinit var tabHorario: TextView
     private lateinit var tabRed: TextView
     private lateinit var tabSeguridad: TextView
+    private lateinit var btnFabAccionRapida: TextView
 
     // Paneles
     private lateinit var panelCarpetas: LinearLayout
@@ -92,6 +93,7 @@ class ActividadPrincipal : Activity() {
     // Panel Carpetas
     private lateinit var txtResumenRed: TextView
     private lateinit var txtResumenSync: TextView
+    private lateinit var txtAnilloCarpetas: TextView
     private lateinit var progresoSync: ProgressBar
     private lateinit var btnSincronizarTodo: Button
     private lateinit var btnAnadirCarpeta: Button
@@ -99,6 +101,7 @@ class ActividadPrincipal : Activity() {
     private lateinit var btnConcederPermisoAlmacenamiento: Button
     private lateinit var tarjetaBateriaSinRestricciones: LinearLayout
     private lateinit var btnPermitirBateriaSinRestricciones: Button
+    private lateinit var txtContadorCarpetas: TextView
     private lateinit var txtSinCarpetas: TextView
     private lateinit var contenedorCarpetas: LinearLayout
 
@@ -132,10 +135,12 @@ class ActividadPrincipal : Activity() {
     private lateinit var txtCodigoVinculacion: TextView
     private lateinit var txtExpiraCodigo: TextView
     private lateinit var btnGenerarCodigo: Button
+    private lateinit var txtContadorDescubiertos: TextView
     private lateinit var btnBuscarDispositivos: Button
     private lateinit var btnVincularManualIp: Button
     private lateinit var txtSinDescubiertos: TextView
     private lateinit var contenedorDescubiertos: LinearLayout
+    private lateinit var txtContadorConfianza: TextView
     private lateinit var txtSinConfianza: TextView
     private lateinit var contenedorConfianza: LinearLayout
 
@@ -302,6 +307,7 @@ class ActividadPrincipal : Activity() {
         tabHorario = findViewById(R.id.tabHorario)
         tabRed = findViewById(R.id.tabRed)
         tabSeguridad = findViewById(R.id.tabSeguridad)
+        btnFabAccionRapida = findViewById(R.id.btnFabAccionRapida)
 
         panelCarpetas = findViewById(R.id.panelCarpetas)
         panelHorario = findViewById(R.id.panelHorario)
@@ -310,6 +316,7 @@ class ActividadPrincipal : Activity() {
 
         txtResumenRed = findViewById(R.id.txtResumenRed)
         txtResumenSync = findViewById(R.id.txtResumenSync)
+        txtAnilloCarpetas = findViewById(R.id.txtAnilloCarpetas)
         progresoSync = findViewById(R.id.progresoSync)
         btnSincronizarTodo = findViewById(R.id.btnSincronizarTodo)
         btnAnadirCarpeta = findViewById(R.id.btnAnadirCarpeta)
@@ -317,6 +324,7 @@ class ActividadPrincipal : Activity() {
         btnConcederPermisoAlmacenamiento = findViewById(R.id.btnConcederPermisoAlmacenamiento)
         tarjetaBateriaSinRestricciones = findViewById(R.id.tarjetaBateriaSinRestricciones)
         btnPermitirBateriaSinRestricciones = findViewById(R.id.btnPermitirBateriaSinRestricciones)
+        txtContadorCarpetas = findViewById(R.id.txtContadorCarpetas)
         txtSinCarpetas = findViewById(R.id.txtSinCarpetas)
         contenedorCarpetas = findViewById(R.id.contenedorCarpetas)
 
@@ -348,10 +356,12 @@ class ActividadPrincipal : Activity() {
         txtCodigoVinculacion = findViewById(R.id.txtCodigoVinculacion)
         txtExpiraCodigo = findViewById(R.id.txtExpiraCodigo)
         btnGenerarCodigo = findViewById(R.id.btnGenerarCodigo)
+        txtContadorDescubiertos = findViewById(R.id.txtContadorDescubiertos)
         btnBuscarDispositivos = findViewById(R.id.btnBuscarDispositivos)
         btnVincularManualIp = findViewById(R.id.btnVincularManualIp)
         txtSinDescubiertos = findViewById(R.id.txtSinDescubiertos)
         contenedorDescubiertos = findViewById(R.id.contenedorDescubiertos)
+        txtContadorConfianza = findViewById(R.id.txtContadorConfianza)
         txtSinConfianza = findViewById(R.id.txtSinConfianza)
         contenedorConfianza = findViewById(R.id.contenedorConfianza)
 
@@ -394,6 +404,13 @@ class ActividadPrincipal : Activity() {
         tabHorario.setOnClickListener { mostrarPestana(TAB_HORARIO) }
         tabRed.setOnClickListener { mostrarPestana(TAB_RED) }
         tabSeguridad.setOnClickListener { mostrarPestana(TAB_SEGURIDAD) }
+        btnFabAccionRapida.setOnClickListener {
+            if (pestanaActual == TAB_RED) {
+                btnGenerarCodigo.performClick()
+            } else {
+                abrirSelectorCarpeta(REQ_SELECCIONAR_CARPETA, escritura = false)
+            }
+        }
 
         btnBloquearAhora.setOnClickListener {
             SesionBloqueo.bloquearAhora()
@@ -624,7 +641,7 @@ class ActividadPrincipal : Activity() {
                 vista.setTextColor(getColor(R.color.blanco))
             } else {
                 vista.background = null
-                vista.setTextColor(getColor(R.color.texto_claro))
+                vista.setTextColor(getColor(R.color.tinta_suave))
             }
         }
     }
@@ -664,6 +681,8 @@ class ActividadPrincipal : Activity() {
         txtResumenSync.text = prefijoHora + prefs.ultimoResumenGlobal
 
         val carpetas = db.listarCarpetas()
+        txtContadorCarpetas.text = carpetas.size.toString()
+        txtAnilloCarpetas.text = carpetas.count { it.activa }.toString()
         txtSinCarpetas.visibility = if (carpetas.isEmpty()) View.VISIBLE else View.GONE
         contenedorCarpetas.removeAllViews()
 
@@ -846,6 +865,7 @@ class ActividadPrincipal : Activity() {
         val descubiertos = GestorVinculacion.listarDescubiertos()
             .filter { it.idDispositivo !in idsConfiables }
 
+        txtContadorDescubiertos.text = descubiertos.size.toString()
         txtSinDescubiertos.visibility = if (descubiertos.isEmpty()) View.VISIBLE else View.GONE
         contenedorDescubiertos.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -857,6 +877,7 @@ class ActividadPrincipal : Activity() {
         }
 
         // Lista de dispositivos de confianza
+        txtContadorConfianza.text = confiables.size.toString()
         txtSinConfianza.visibility = if (confiables.isEmpty()) View.VISIBLE else View.GONE
         contenedorConfianza.removeAllViews()
         for (peer in confiables) {

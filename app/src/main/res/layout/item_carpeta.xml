@@ -14,9 +14,24 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <FrameLayout
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/fondo_chip_azul">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="Carpeta"
+                android:src="@drawable/ic_carpeta"
+                android:tint="@color/azul_acento" />
+        </FrameLayout>
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -26,8 +41,8 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="middle"
                 android:maxLines="1"
-                android:textColor="@color/hierro"
-                android:textSize="16sp"
+                android:textColor="@color/tinta"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -35,7 +50,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:textColor="@color/texto_suave"
+                android:textColor="@color/tinta_suave"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -47,16 +62,17 @@
 
     <TextView
         android:id="@+id/txtEstadoCarpeta"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/fondo_pill_estado"
-        android:paddingStart="10dp"
+        android:paddingStart="12dp"
         android:paddingTop="5dp"
-        android:paddingEnd="10dp"
+        android:paddingEnd="12dp"
         android:paddingBottom="5dp"
-        android:textColor="@color/verde_ok"
-        android:textSize="12sp" />
+        android:textColor="@color/violeta"
+        android:textSize="11sp"
+        android:textStyle="bold" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -71,8 +87,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="Subida en caliente"
-            android:textColor="@color/hierro"
-            android:textSize="13sp" />
+            android:textColor="@color/tinta"
+            android:textSize="12sp" />
 
         <CheckBox
             android:id="@+id/chkCarpetaSubcarpetas"
@@ -80,8 +96,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="Subcarpetas"
-            android:textColor="@color/hierro"
-            android:textSize="13sp" />
+            android:textColor="@color/tinta"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -99,7 +115,8 @@
             android:text="Sincronizar"
             android:textAllCaps="false"
             android:textColor="@color/blanco"
-            android:textSize="13sp" />
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnEditarCarpeta"
@@ -111,8 +128,9 @@
             android:paddingEnd="14dp"
             android:text="Destino"
             android:textAllCaps="false"
-            android:textColor="@color/hierro"
-            android:textSize="13sp" />
+            android:textColor="@color/violeta"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnQuitarCarpeta"
@@ -125,6 +143,7 @@
             android:text="Quitar"
             android:textAllCaps="false"
             android:textColor="@color/rojo_alerta"
-            android:textSize="13sp" />
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

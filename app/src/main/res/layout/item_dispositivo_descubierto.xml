@@ -8,9 +8,24 @@
     android:orientation="horizontal"
     android:padding="12dp">
 
+    <FrameLayout
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@drawable/fondo_chip_melocoton">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="center"
+            android:contentDescription="Detectado"
+            android:src="@drawable/ic_nube_discreta"
+            android:tint="@color/melocoton_acento" />
+    </FrameLayout>
+
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -18,7 +33,7 @@
             android:id="@+id/txtNombreDescubierto"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="@color/hierro"
+            android:textColor="@color/tinta"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -27,7 +42,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:textColor="@color/texto_suave"
+            android:textColor="@color/tinta_suave"
             android:textSize="12sp"
             android:typeface="monospace" />
     </LinearLayout>
@@ -43,6 +58,6 @@
         android:text="Vincular"
         android:textAllCaps="false"
         android:textColor="@color/blanco"
-        android:textSize="13sp"
+        android:textSize="12sp"
         android:textStyle="bold" />
 </LinearLayout>

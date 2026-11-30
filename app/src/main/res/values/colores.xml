@@ -1,17 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="hierro">#1C2126</color>
-    <color name="hierro_suave">#2A3138</color>
-    <color name="crema">#F2EBDD</color>
-    <color name="crema_oscura">#E5DCCB</color>
-    <color name="naranja">#FF6A1F</color>
-    <color name="naranja_suave">#FFF0E6</color>
-    <color name="verde_ok">#218358</color>
-    <color name="verde_suave">#E6F4EC</color>
-    <color name="rojo_alerta">#C83E37</color>
-    <color name="rojo_suave">#FBEAEA</color>
-    <color name="texto_suave">#626870</color>
-    <color name="texto_claro">#D5D9DE</color>
+    <!-- Paleta principal (estética clara con violeta vibrante y acentos pastel) -->
+    <color name="violeta">#5F33E1</color>
+    <color name="violeta_oscuro">#4B23C4</color>
+    <color name="violeta_suave_texto">#E2D9FF</color>
+    <color name="violeta_profundo">#171522</color>
+    <color name="violeta_superficie_oscura">#242038</color>
+    <color name="lavanda">#EDE8FF</color>
+    <color name="lavanda_borde">#DCD3FF</color>
+    <color name="lavanda_barra">#ECE7FF</color>
+    <color name="fondo_claro">#F8F7FC</color>
+    <color name="tinta">#24252C</color>
+    <color name="tinta_suave">#6E6A7C</color>
+
+    <!-- Acentos pastel para chips e insignias -->
+    <color name="azul_pastel">#E7F3FF</color>
+    <color name="azul_acento">#0087FF</color>
+    <color name="melocoton_pastel">#FFE9E1</color>
+    <color name="melocoton_acento">#FF7D53</color>
+    <color name="rosa_pastel">#FFE4F2</color>
+    <color name="rosa_acento">#F478B8</color>
+
+    <!-- Alias semánticos compatibles con el proyecto -->
+    <color name="hierro">#24252C</color>
+    <color name="hierro_suave">#242038</color>
+    <color name="crema">#F8F7FC</color>
+    <color name="crema_oscura">#EDE8FF</color>
+    <color name="naranja">#5F33E1</color>
+    <color name="naranja_suave">#EDE8FF</color>
+    <color name="verde_ok">#228B5B</color>
+    <color name="verde_suave">#E6F7EE</color>
+    <color name="rojo_alerta">#D64550</color>
+    <color name="rojo_suave">#FFE9EC</color>
+    <color name="texto_suave">#6E6A7C</color>
+    <color name="texto_claro">#D8D1F5</color>
     <color name="blanco">#FFFFFF</color>
     <color name="fondo_icono_app">#2E663C</color>
 </resources>

@@ -3,14 +3,14 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/fondo_tarjeta"
-    android:elevation="1dp"
+    android:elevation="2dp"
     android:orientation="vertical"
-    android:padding="6dp">
+    android:padding="7dp">
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="96dp"
-        android:background="@color/hierro">
+        android:background="@drawable/fondo_chip_lavanda">
 
         <ImageView
             android:id="@+id/imgMiniatura"
@@ -21,18 +21,19 @@
 
         <ImageView
             android:id="@+id/imgIconoTipo"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:layout_gravity="center"
             android:contentDescription="Tipo"
-            android:src="@drawable/ic_carpeta" />
+            android:src="@drawable/ic_carpeta"
+            android:tint="@color/violeta" />
 
         <TextView
             android:id="@+id/txtBadgeSync"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
-            android:layout_margin="4dp"
+            android:layout_margin="5dp"
             android:background="@drawable/fondo_tab_activa"
             android:paddingStart="6dp"
             android:paddingTop="2dp"
@@ -49,10 +50,10 @@
         android:id="@+id/txtNombreEntrada"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="2"
-        android:textColor="@color/hierro"
+        android:textColor="@color/tinta"
         android:textSize="11sp"
         android:textStyle="bold" />
 
@@ -62,6 +63,6 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="@color/texto_suave"
+        android:textColor="@color/tinta_suave"
         android:textSize="10sp" />
 </LinearLayout>

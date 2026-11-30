@@ -20,3 +20,5 @@
 - 2026-11-30: Versión `0.0.6-alpha` (`versionCode 6`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.6-alpha`).
 - 2026-11-30: Ruta por defecto de recepción/descargas del Servidor cambiada a `/storage/emulated/0/<nombre_cliente>/` (`ServidorSyncLan.obtenerRaizRecepcionPorDefecto` con `MediaScannerConnection` y respaldo interno si falta `MANAGE_EXTERNAL_STORAGE`).
 - 2026-11-30: Versión `0.0.7-alpha` (`versionCode 7`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.7-alpha`).
+- 2026-11-30: Rediseño estético completo basado en `adjuntos/218911.png` y `adjuntos/218909.png` (paleta clara `#F8F7FC`, violeta `#5F33E1`, lavanda `#EDE8FF`, tarjetas blancas `20dp`, acentos pastel azul/melocotón/rosa, barra de navegación inferior lavanda con botón central `+` y tarjeta hero violeta), manteniendo intactas todas las funciones.
+- 2026-11-30: Versión `0.0.8-alpha` (`versionCode 8`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.8-alpha`).
