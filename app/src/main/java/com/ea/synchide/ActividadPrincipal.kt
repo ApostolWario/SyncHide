@@ -16,7 +16,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -58,6 +60,7 @@ import com.ea.synchide.red.ProtocoloLan
 import com.ea.synchide.red.QrVinculacion
 import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
+import com.ea.synchide.seguridad.CamuflajeDiagnostico
 import com.ea.synchide.seguridad.GestorPermisosAlmacenamiento
 import com.ea.synchide.seguridad.GestorVisibilidad
 import com.ea.synchide.sincronizacion.ExploradorSaf
@@ -211,10 +214,25 @@ class ActividadPrincipal : Activity() {
     private lateinit var spEstiloWidget: Spinner
     private lateinit var edtTituloWidget: EditText
     private lateinit var btnGuardarWidget: Button
+    private lateinit var raizPrincipal: View
+    private lateinit var chipLogoCabecera: View
     private lateinit var swOcultarIcono: Switch
     private lateinit var swBloquearCapturas: Switch
+    private lateinit var swCamuflajeDiagnostico: Switch
     private lateinit var txtHistorialEventos: TextView
     private lateinit var btnLimpiarHistorial: TextView
+
+    private var camuflajeRevelado: Boolean = false
+    private var pulsandoLogoCamuflaje: Boolean = false
+    private val ubicacionLogoPantalla = IntArray(2)
+
+    private val runnableRevelarCamuflaje = Runnable {
+        if (!pulsandoLogoCamuflaje || !estaCamufladoActualmente()) return@Runnable
+        pulsandoLogoCamuflaje = false
+        camuflajeRevelado = true
+        chipLogoCabecera.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        aplicarEstadoCamuflajeDiagnostico()
+    }
 
     private val receptorActualizacion = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -331,6 +349,7 @@ class ActividadPrincipal : Activity() {
     }
 
     override fun onPause() {
+        cancelarPulsacionLogoCamuflaje()
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         handlerUi.removeCallbacks(refrescoPresenciaClientes)
         anularReceptorUi()
@@ -338,6 +357,75 @@ class ActividadPrincipal : Activity() {
             DescubridorLan.detenerBusqueda()
         }
         super.onPause()
+    }
+
+    override fun onStop() {
+        cancelarPulsacionLogoCamuflaje()
+        if (!SesionBloqueo.estaEnFlujoExterno()) {
+            camuflajeRevelado = false
+            aplicarEstadoCamuflajeDiagnostico()
+        }
+        super.onStop()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!estaCamufladoActualmente()) {
+            return super.dispatchTouchEvent(ev)
+        }
+        val enLogo = puntoDentroDeLogo(ev.rawX, ev.rawY)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                cancelarPulsacionLogoCamuflaje()
+                if (enLogo) {
+                    pulsandoLogoCamuflaje = true
+                    handlerUi.postDelayed(runnableRevelarCamuflaje, DURACION_PULSACION_CAMUFLAJE_MS)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pulsandoLogoCamuflaje && !enLogo) {
+                    cancelarPulsacionLogoCamuflaje()
+                }
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL,
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                cancelarPulsacionLogoCamuflaje()
+            }
+        }
+        // Absorbe todos los toques mientras el camuflaje diagnóstico está activo para bloquear botones y controles.
+        return true
+    }
+
+    private fun estaCamufladoActualmente(): Boolean {
+        return ::prefs.isInitialized &&
+            prefs.rolLocal == RolLocal.CLIENTE &&
+            prefs.camuflajeDiagnostico &&
+            !camuflajeRevelado
+    }
+
+    private fun cancelarPulsacionLogoCamuflaje() {
+        pulsandoLogoCamuflaje = false
+        handlerUi.removeCallbacks(runnableRevelarCamuflaje)
+    }
+
+    private fun puntoDentroDeLogo(rawX: Float, rawY: Float): Boolean {
+        if (!::chipLogoCabecera.isInitialized || chipLogoCabecera.width <= 0 || chipLogoCabecera.height <= 0) {
+            return false
+        }
+        chipLogoCabecera.getLocationOnScreen(ubicacionLogoPantalla)
+        val x0 = ubicacionLogoPantalla[0].toFloat()
+        val y0 = ubicacionLogoPantalla[1].toFloat()
+        return rawX >= x0 && rawX <= x0 + chipLogoCabecera.width &&
+            rawY >= y0 && rawY <= y0 + chipLogoCabecera.height
+    }
+
+    private fun aplicarEstadoCamuflajeDiagnostico() {
+        if (!::raizPrincipal.isInitialized) return
+        val activo = estaCamufladoActualmente()
+        if (activo) {
+            currentFocus?.clearFocus()
+        }
+        CamuflajeDiagnostico.aplicarSobreArbol(raizPrincipal, activo)
     }
 
     override fun onUserInteraction() {
@@ -518,6 +606,9 @@ class ActividadPrincipal : Activity() {
         btnGuardarWidget = findViewById(R.id.btnGuardarWidget)
         swOcultarIcono = findViewById(R.id.swOcultarIcono)
         swBloquearCapturas = findViewById(R.id.swBloquearCapturas)
+        swCamuflajeDiagnostico = findViewById(R.id.swCamuflajeDiagnostico)
+        raizPrincipal = findViewById(R.id.raizPrincipal)
+        chipLogoCabecera = findViewById(R.id.chipLogoCabecera)
         txtHistorialEventos = findViewById(R.id.txtHistorialEventos)
         btnLimpiarHistorial = findViewById(R.id.btnLimpiarHistorial)
         aplicarMargenesSistema()
@@ -640,6 +731,7 @@ class ActividadPrincipal : Activity() {
         }
 
         btnBloquearAhora.setOnClickListener {
+            camuflajeRevelado = false
             SesionBloqueo.bloquearAhora()
             finish()
         }
@@ -887,6 +979,18 @@ class ActividadPrincipal : Activity() {
             aplicarFlagSegura()
         }
 
+        swCamuflajeDiagnostico.setOnCheckedChangeListener { _, activo ->
+            if (actualizandoControles) return@setOnCheckedChangeListener
+            prefs.camuflajeDiagnostico = activo
+            camuflajeRevelado = true
+            aplicarEstadoCamuflajeDiagnostico()
+            if (activo) {
+                mostrarAviso("Camuflaje diagnóstico activado. Al salir y volver, mantén pulsado el icono superior 3 s para revelar el texto.")
+            } else {
+                mostrarAviso("Camuflaje diagnóstico desactivado.")
+            }
+        }
+
         btnLimpiarHistorial.setOnClickListener {
             db.limpiarEventos()
             refrescarSeguridad()
@@ -936,6 +1040,7 @@ class ActividadPrincipal : Activity() {
 
         aplicarFlagSegura()
         aplicarTemaSegunRol(esServidor)
+        aplicarEstadoCamuflajeDiagnostico()
     }
 
     private fun aplicarTemaSegunRol(esServidor: Boolean) {
@@ -1038,6 +1143,7 @@ class ActividadPrincipal : Activity() {
                 vista.setTextColor(getColor(R.color.tinta_suave))
             }
         }
+        aplicarEstadoCamuflajeDiagnostico()
     }
 
     private fun refrescarTodo() {
@@ -1047,6 +1153,7 @@ class ActividadPrincipal : Activity() {
         refrescarHorario()
         refrescarRed()
         refrescarSeguridad()
+        aplicarEstadoCamuflajeDiagnostico()
     }
 
     private fun refrescarCarpetas() {
@@ -1590,6 +1697,7 @@ class ActividadPrincipal : Activity() {
 
             swOcultarIcono.isChecked = GestorVisibilidad.estaIconoOculto(this)
             swBloquearCapturas.isChecked = prefs.bloquearCapturas
+            swCamuflajeDiagnostico.isChecked = prefs.camuflajeDiagnostico
         } finally {
             actualizandoControles = false
         }
@@ -2202,5 +2310,6 @@ class ActividadPrincipal : Activity() {
         private const val REQ_PERMISO_CAMARA = 305
         private const val INTERVALO_SONDEO_PRESENCIA_MS = 8_000L
         private const val TIMEOUT_SONDEO_PRESENCIA_MS = 1_500
+        private const val DURACION_PULSACION_CAMUFLAJE_MS = 3_000L
     }
 }

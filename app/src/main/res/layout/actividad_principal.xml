@@ -52,6 +52,7 @@
                 android:textSize="12sp" />
 
             <TextView
+                android:id="@+id/txtTituloCabecera"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/nombre_app"
@@ -1843,6 +1844,23 @@
                         android:layout_marginTop="12dp"
                         android:text="Bloquear capturas y vista previa en recientes"
                         android:textColor="@color/tinta" />
+
+                    <Switch
+                        android:id="@+id/swCamuflajeDiagnostico"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="Camuflaje diagnóstico (texto ilegible)"
+                        android:textColor="@color/tinta"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Disfraza toda la interfaz como un informe técnico y bloquea todos los botones. Mantén pulsado el icono superior 3 segundos para revelar el texto y desbloquear los controles."
+                        android:textColor="@color/tinta_suave"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
                 <!-- Registro de actividad -->
