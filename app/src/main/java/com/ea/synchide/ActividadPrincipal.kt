@@ -97,6 +97,8 @@ class ActividadPrincipal : Activity() {
     private lateinit var btnAnadirCarpeta: Button
     private lateinit var tarjetaPermisoAlmacenamiento: LinearLayout
     private lateinit var btnConcederPermisoAlmacenamiento: Button
+    private lateinit var tarjetaBateriaSinRestricciones: LinearLayout
+    private lateinit var btnPermitirBateriaSinRestricciones: Button
     private lateinit var txtSinCarpetas: TextView
     private lateinit var contenedorCarpetas: LinearLayout
 
@@ -122,6 +124,8 @@ class ActividadPrincipal : Activity() {
     private lateinit var edtNombreDispositivo: EditText
     private lateinit var btnGuardarNombreDispositivo: Button
     private lateinit var swReceptorWifi: Switch
+    private lateinit var txtEstadoBateriaRed: TextView
+    private lateinit var btnValidarBateriaRed: Button
     private lateinit var txtCarpetaRecepcion: TextView
     private lateinit var btnElegirCarpetaRecepcion: Button
     private lateinit var cajaCodigoVinculacion: LinearLayout
@@ -192,6 +196,9 @@ class ActividadPrincipal : Activity() {
         if (prefs.receptorWifiActivo) {
             ServidorSyncLan.iniciar(this)
         }
+        if (prefs.receptorWifiActivo || prefs.monitorCalienteActivo) {
+            ServicioMonitor.sincronizarEstadoServicio(this)
+        }
         DescubridorLan.iniciarBusqueda(this)
 
         pestanaActual = intent?.getIntExtra(EXTRA_TAB_INICIAL, TAB_CARPETAS) ?: TAB_CARPETAS
@@ -219,6 +226,9 @@ class ActividadPrincipal : Activity() {
         if (prefs.receptorWifiActivo && !ServidorSyncLan.estaActivo()) {
             ServidorSyncLan.iniciar(this)
         }
+        if (prefs.receptorWifiActivo || prefs.monitorCalienteActivo) {
+            ServicioMonitor.sincronizarEstadoServicio(this)
+        }
         DescubridorLan.iniciarBusqueda(this)
         refrescarTodo()
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
@@ -228,7 +238,7 @@ class ActividadPrincipal : Activity() {
     override fun onPause() {
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         anularReceptorUi()
-        if (!prefs.monitorCalienteActivo) {
+        if (!prefs.monitorCalienteActivo && !prefs.receptorWifiActivo) {
             DescubridorLan.detenerBusqueda()
         }
         super.onPause()
@@ -305,6 +315,8 @@ class ActividadPrincipal : Activity() {
         btnAnadirCarpeta = findViewById(R.id.btnAnadirCarpeta)
         tarjetaPermisoAlmacenamiento = findViewById(R.id.tarjetaPermisoAlmacenamiento)
         btnConcederPermisoAlmacenamiento = findViewById(R.id.btnConcederPermisoAlmacenamiento)
+        tarjetaBateriaSinRestricciones = findViewById(R.id.tarjetaBateriaSinRestricciones)
+        btnPermitirBateriaSinRestricciones = findViewById(R.id.btnPermitirBateriaSinRestricciones)
         txtSinCarpetas = findViewById(R.id.txtSinCarpetas)
         contenedorCarpetas = findViewById(R.id.contenedorCarpetas)
 
@@ -328,6 +340,8 @@ class ActividadPrincipal : Activity() {
         edtNombreDispositivo = findViewById(R.id.edtNombreDispositivo)
         btnGuardarNombreDispositivo = findViewById(R.id.btnGuardarNombreDispositivo)
         swReceptorWifi = findViewById(R.id.swReceptorWifi)
+        txtEstadoBateriaRed = findViewById(R.id.txtEstadoBateriaRed)
+        btnValidarBateriaRed = findViewById(R.id.btnValidarBateriaRed)
         txtCarpetaRecepcion = findViewById(R.id.txtCarpetaRecepcion)
         btnElegirCarpetaRecepcion = findViewById(R.id.btnElegirCarpetaRecepcion)
         cajaCodigoVinculacion = findViewById(R.id.cajaCodigoVinculacion)
@@ -393,6 +407,14 @@ class ActividadPrincipal : Activity() {
             GestorPermisosAlmacenamiento.solicitarPermisoCompleto(this)
         }
 
+        btnPermitirBateriaSinRestricciones.setOnClickListener {
+            GestorPermisosAlmacenamiento.solicitarBateriaSinRestricciones(this)
+        }
+
+        btnValidarBateriaRed.setOnClickListener {
+            GestorPermisosAlmacenamiento.solicitarBateriaSinRestricciones(this)
+        }
+
         btnSincronizarTodo.setOnClickListener {
             ejecutarSyncEnFondo {
                 MotorSincronizacion.sincronizarTodas(applicationContext, "Manual", ignorarRestricciones = true)
@@ -406,7 +428,7 @@ class ActividadPrincipal : Activity() {
                 activarMonitorCaliente()
             } else {
                 prefs.monitorCalienteActivo = false
-                ServicioMonitor.detener(this)
+                ServicioMonitor.sincronizarEstadoServicio(this)
                 db.registrarEvento("MONITOR", "Detección en caliente desactivada.")
                 refrescarHorario()
             }
@@ -467,10 +489,13 @@ class ActividadPrincipal : Activity() {
             prefs.receptorWifiActivo = activo
             if (activo) {
                 val puerto = ServidorSyncLan.iniciar(this)
-                db.registrarEvento("RED", "Receptor Wi-Fi iniciado en puerto $puerto.")
+                ServicioMonitor.sincronizarEstadoServicio(this)
+                db.registrarEvento("RED", "Receptor Wi-Fi iniciado en segundo plano (puerto $puerto).")
+                verificarBateriaSinRestriccionesConAviso()
             } else {
                 GestorVinculacion.cancelarCodigoTemporal()
                 ServidorSyncLan.detener(this)
+                ServicioMonitor.sincronizarEstadoServicio(this)
                 db.registrarEvento("RED", "Receptor Wi-Fi detenido.")
             }
             refrescarRed()
@@ -595,6 +620,9 @@ class ActividadPrincipal : Activity() {
     private fun refrescarCarpetas() {
         val tienePermiso = GestorPermisosAlmacenamiento.tienePermisoCompleto(this)
         tarjetaPermisoAlmacenamiento.visibility = if (tienePermiso) View.GONE else View.VISIBLE
+
+        val bateriaOk = GestorPermisosAlmacenamiento.estaBateriaSinRestricciones(this)
+        tarjetaBateriaSinRestricciones.visibility = if (bateriaOk) View.GONE else View.VISIBLE
 
         val servidores = db.listarServidoresActivos()
         val clientes = db.listarClientesActivos()
@@ -766,6 +794,16 @@ class ActividadPrincipal : Activity() {
                 edtNombreDispositivo.setText(prefs.nombreDispositivoLocal)
             }
             swReceptorWifi.isChecked = prefs.receptorWifiActivo
+            val bateriaSinRestricciones = GestorPermisosAlmacenamiento.estaBateriaSinRestricciones(this)
+            if (bateriaSinRestricciones) {
+                txtEstadoBateriaRed.text = "✓ Batería sin restricciones (streaming en segundo plano listo)"
+                txtEstadoBateriaRed.setTextColor(getColor(R.color.verde_ok))
+                btnValidarBateriaRed.visibility = View.GONE
+            } else {
+                txtEstadoBateriaRed.text = "⚠ Batería restringida: el streaming puede cortarse en segundo plano"
+                txtEstadoBateriaRed.setTextColor(getColor(R.color.rojo_alerta))
+                btnValidarBateriaRed.visibility = View.VISIBLE
+            }
             txtCarpetaRecepcion.text = "Carpeta de recepción: ${prefs.nombreCarpetaRecepcion}"
         } finally {
             actualizandoControles = false
@@ -1111,10 +1149,25 @@ class ActividadPrincipal : Activity() {
 
     private fun iniciarServicioMonitorConfirmado() {
         prefs.monitorCalienteActivo = true
-        ServicioMonitor.iniciarORecargar(this)
+        ServicioMonitor.sincronizarEstadoServicio(this)
         db.registrarEvento("MONITOR", "Detección en caliente activada.")
         refrescarHorario()
         mostrarAviso("Detección en caliente activada.")
+        verificarBateriaSinRestriccionesConAviso()
+    }
+
+    private fun verificarBateriaSinRestriccionesConAviso() {
+        if (GestorPermisosAlmacenamiento.estaBateriaSinRestricciones(this)) return
+        AlertDialog.Builder(this)
+            .setTitle("Batería sin restricciones recomendada")
+            .setMessage(
+                "Para que SyncHide mantenga el streaming de fotos/vídeos y la sincronización en segundo plano sin que Android la detenga al apagar la pantalla, concede «Batería sin restricciones»."
+            )
+            .setPositiveButton("Configurar ahora") { _, _ ->
+                GestorPermisosAlmacenamiento.solicitarBateriaSinRestricciones(this)
+            }
+            .setNegativeButton("Más tarde", null)
+            .show()
     }
 
     // --- Sincronización en hilo de fondo ---

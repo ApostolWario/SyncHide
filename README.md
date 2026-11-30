@@ -3,7 +3,7 @@
 Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre dispositivos **SyncHide**, sin servidores externos ni cuentas en la nube, con ocultación de icono en el launcher y acceso protegido mediante **widget discreto + PIN**.
 
 - **Paquete:** `com.ea.synchide`
-- **Versión actual:** `0.0.3-alpha` (`versionCode 3`)
+- **Versión actual:** `0.0.4-alpha` (`versionCode 4`)
 - **Compatibilidad:** Android 7.0+ (`minSdk 24`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android, sin dependencias externas)
 
 ## Características principales
@@ -33,8 +33,8 @@ Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre disp
 
 ## Uso rápido entre dos teléfonos
 
-1. Instala `SyncHide-0.0.3-alpha.apk` en ambos dispositivos conectados a la misma red Wi-Fi.
-2. En el teléfono **Cliente**, concede el permiso **«Acceso a todos los archivos»** desde la pestaña **Carpetas**.
+1. Instala `SyncHide-0.0.4-alpha.apk` en ambos dispositivos conectados a la misma red Wi-Fi.
+2. En el teléfono **Cliente**, concede **«Acceso a todos los archivos»** y **«Batería sin restricciones»** desde la pestaña **Carpetas** (para ver todos los archivos/ocultos y mantener el streaming activo en segundo plano).
 3. En el teléfono **Servidor**, abre **Red Wi-Fi** y pulsa **«Generar código de vinculación»**.
 4. En el teléfono **Cliente**, abre **Red Wi-Fi → «Buscar en Wi-Fi»**, toca **«Vincular»** sobre el Servidor e introduce el código de 6 dígitos.
 5. Desde el Servidor podrás abrir **«Explorar archivos, miniaturas y carpetas sync»** sobre el Cliente vinculado para ver sus directorios, reproducir fotos/vídeos en streaming y gestionar sus carpetas y direcciones de sincronización.

@@ -241,6 +241,49 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Validación de batería sin restricciones -->
+                <LinearLayout
+                    android:id="@+id/tarjetaBateriaSinRestricciones"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/fondo_tarjeta"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="14dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Uso de batería sin restricciones requerido"
+                        android:textColor="@color/rojo_alerta"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="El ahorro de batería de Android puede cortar la sincronización en caliente y el streaming de fotos/vídeos en segundo plano. Activa «Sin restricciones» para SyncHide."
+                        android:textColor="@color/texto_suave"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnPermitirBateriaSinRestricciones"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/fondo_boton"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="Permitir batería sin restricciones"
+                        android:textAllCaps="false"
+                        android:textColor="@color/blanco"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -565,8 +608,38 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:text="Escuchar en Wi-Fi (aceptar vinculaciones y archivos)"
+                        android:text="Escuchar en Wi-Fi en segundo plano (streaming y archivos)"
                         android:textColor="@color/hierro" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/txtEstadoBateriaRed"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Batería: comprobando…"
+                            android:textColor="@color/texto_suave"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnValidarBateriaRed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:background="@drawable/fondo_boton_secundario"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:text="Sin restricciones"
+                            android:textAllCaps="false"
+                            android:textColor="@color/hierro"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/txtCarpetaRecepcion"

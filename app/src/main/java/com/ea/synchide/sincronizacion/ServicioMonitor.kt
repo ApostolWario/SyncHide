@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.FileObserver
 import android.os.Handler
@@ -26,8 +27,9 @@ import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
 
 /**
- * Servicio en primer plano para detección en caliente (ContentObserver + FileObserver +
- * verificación incremental periódica) y subida inmediata de archivos nuevos o modificados.
+ * Servicio en primer plano (dataSync) que mantiene viva la escucha Wi-Fi para
+ * streaming, miniaturas y exploración remota en segundo plano (con WifiLock)
+ * y, cuando está activo el modo caliente, vigila cambios locales y los sube al instante.
  */
 class ServicioMonitor : Service() {
 
@@ -36,6 +38,7 @@ class ServicioMonitor : Service() {
 
     private val observadoresContenido = mutableListOf<ContentObserver>()
     private val observadoresArchivo = mutableListOf<FileObserver>()
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private val tareaDebouncedSync = Runnable {
         ejecutarBarridoCaliente()
@@ -43,8 +46,10 @@ class ServicioMonitor : Service() {
 
     private val tareaRevisionPeriodica = object : Runnable {
         override fun run() {
-            ejecutarBarridoCaliente()
-            manejador.postDelayed(this, INTERVALO_RESPALDO_MS)
+            if (PreferenciasSeguras(this@ServicioMonitor).monitorCalienteActivo) {
+                ejecutarBarridoCaliente()
+                manejador.postDelayed(this, INTERVALO_RESPALDO_MS)
+            }
         }
     }
 
@@ -56,11 +61,16 @@ class ServicioMonitor : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = PreferenciasSeguras(this)
+
         when (intent?.action) {
             ACCION_DETENER -> {
-                PreferenciasSeguras(this).monitorCalienteActivo = false
-                BaseDatosSync.obtener(this).registrarEvento("MONITOR", "Detección en caliente detenida.")
+                prefs.monitorCalienteActivo = false
+                prefs.receptorWifiActivo = false
+                ServidorSyncLan.detener(this)
+                BaseDatosSync.obtener(this).registrarEvento("MONITOR", "Servicio en segundo plano detenido.")
                 MotorSincronizacion.notificarCambiosUi(this)
+                liberarWifiLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -75,22 +85,39 @@ class ServicioMonitor : Service() {
             }
         }
 
+        if (!prefs.monitorCalienteActivo && !prefs.receptorWifiActivo) {
+            liberarWifiLock()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         iniciarPrimerPlano(construirTextoEstado())
-        val prefs = PreferenciasSeguras(this)
+        adquirirWifiLock()
+
         if (prefs.receptorWifiActivo) {
             ServidorSyncLan.iniciar(this)
             DescubridorLan.iniciarBusqueda(this)
+        } else {
+            ServidorSyncLan.detener(this)
         }
-        registrarObservadores()
+
         manejador.removeCallbacks(tareaRevisionPeriodica)
-        manejador.postDelayed(tareaDebouncedSync, 2_000L)
-        manejador.postDelayed(tareaRevisionPeriodica, INTERVALO_RESPALDO_MS)
+        manejador.removeCallbacks(tareaDebouncedSync)
+        if (prefs.monitorCalienteActivo) {
+            registrarObservadores()
+            manejador.postDelayed(tareaDebouncedSync, 2_000L)
+            manejador.postDelayed(tareaRevisionPeriodica, INTERVALO_RESPALDO_MS)
+        } else {
+            limpiarObservadores()
+        }
+
+        actualizarNotificacion(construirTextoEstado())
         return START_STICKY
     }
 
     /**
      * En Android 15/16 (API 35+), los servicios dataSync tienen un límite temporal continuo.
-     * Al recibir el aviso, detenemos con limpieza y dejamos el respaldo programado en JobScheduler.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         BaseDatosSync.obtener(this).registrarEvento(
@@ -103,12 +130,39 @@ class ServicioMonitor : Service() {
 
     override fun onDestroy() {
         limpiarObservadores()
+        liberarWifiLock()
         manejador.removeCallbacksAndMessages(null)
         hiloTrabajo.quitSafely()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun adquirirWifiLock() {
+        try {
+            if (wifiLock?.isHeld == true) return
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val modo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm.createWifiLock(modo, "SyncHide:WifiStreamLock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun liberarWifiLock() {
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {
+        }
+        wifiLock = null
+    }
 
     private fun iniciarPrimerPlano(subtitulo: String) {
         val notif = construirNotificacion(subtitulo)
@@ -181,13 +235,13 @@ class ServicioMonitor : Service() {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             object : FileObserver(java.io.File(ruta), mascara) {
                 override fun onEvent(event: Int, path: String?) {
-                    if (path != null && !path.startsWith(".")) onEvento()
+                    if (path != null && !ExploradorSaf.esArchivoTemporalSyncHide(path)) onEvento()
                 }
             }
         } else {
             object : FileObserver(ruta, mascara) {
                 override fun onEvent(event: Int, path: String?) {
-                    if (path != null && !path.startsWith(".")) onEvento()
+                    if (path != null && !ExploradorSaf.esArchivoTemporalSyncHide(path)) onEvento()
                 }
             }
         }
@@ -221,14 +275,17 @@ class ServicioMonitor : Service() {
     }
 
     private fun construirTextoEstado(): String {
+        val prefs = PreferenciasSeguras(this)
         val db = BaseDatosSync.obtener(this)
         val n = db.listarCarpetasCalientes().size
         val peers = db.listarDispositivosConfianzaActivos().size
-        val sufijoReceptor = if (ServidorSyncLan.estaActivo()) " · Receptor Wi-Fi" else ""
-        return if (n == 0) {
-            "Red local ($peers vinculados)$sufijoReceptor"
-        } else {
-            "Vigilando $n carpeta(s) → $peers disp.$sufijoReceptor"
+        return when {
+            prefs.monitorCalienteActivo && ServidorSyncLan.estaActivo() ->
+                "Caliente ($n carp.) + Wi-Fi activo ($peers disp.)"
+            ServidorSyncLan.estaActivo() ->
+                "Escucha Wi-Fi activa en segundo plano ($peers disp.)"
+            else ->
+                "Vigilando $n carpeta(s) → $peers disp."
         }
     }
 
@@ -236,10 +293,10 @@ class ServicioMonitor : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val canal = NotificationChannel(
                 CANAL_ID,
-                "Sincronización en segundo plano",
+                "Sincronización y acceso Wi-Fi en segundo plano",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Notificación discreta del servicio de detección en caliente."
+                description = "Mantiene activa la sincronización en caliente y el streaming en red local."
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
@@ -275,7 +332,7 @@ class ServicioMonitor : Service() {
 
         return builder
             .setSmallIcon(R.drawable.ic_nube_discreta)
-            .setContentTitle("Servicio de respaldo activo")
+            .setContentTitle("Servicio local activo")
             .setContentText(texto)
             .setOngoing(true)
             .setContentIntent(piAbrir)
@@ -299,12 +356,24 @@ class ServicioMonitor : Service() {
         const val ACCION_DETENER = "com.ea.synchide.MONITOR_DETENER"
         const val ACCION_SINCRONIZAR_AHORA = "com.ea.synchide.MONITOR_SYNC_AHORA"
 
+        fun sincronizarEstadoServicio(context: Context) {
+            val prefs = PreferenciasSeguras(context)
+            if (prefs.monitorCalienteActivo || prefs.receptorWifiActivo) {
+                iniciarORecargar(context)
+            } else {
+                detener(context)
+            }
+        }
+
         fun iniciarORecargar(context: Context) {
             val intent = Intent(context, ServicioMonitor::class.java).setAction(ACCION_RECARGAR)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
             }
         }
 

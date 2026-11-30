@@ -165,12 +165,10 @@ class ReceptorArranque : BroadcastReceiver() {
         if (prefs.programacionActiva) {
             ProgramadorSync.aplicarProgramacion(context)
         }
-        if (prefs.monitorCalienteActivo) {
+        if (prefs.monitorCalienteActivo || prefs.receptorWifiActivo) {
             try {
                 ServicioMonitor.iniciarORecargar(context)
             } catch (_: Exception) {
-                // En Android 15+ algunos contextos de arranque restringen FGS dataSync;
-                // se asegura continuidad vía JobScheduler.
                 BaseDatosSync.obtener(context).registrarEvento(
                     "SISTEMA",
                     "Tras reinicio se programó respaldo automático mediante JobScheduler."

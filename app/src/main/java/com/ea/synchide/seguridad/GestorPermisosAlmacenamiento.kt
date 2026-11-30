@@ -1,6 +1,7 @@
 package com.ea.synchide.seguridad
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -8,12 +9,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import com.ea.synchide.datos.SesionBloqueo
 
 /**
- * Gestiona el permiso de acceso completo a archivos y estructura de carpetas
- * necesario para explorar directorios locales y permitir la gestión remota desde el servidor.
+ * Gestiona los permisos de sistema críticos para SyncHide:
+ * 1) Acceso completo a todos los archivos y estructura de carpetas.
+ * 2) Uso de batería sin restricciones para mantener sincronización y streaming en segundo plano.
  */
 object GestorPermisosAlmacenamiento {
 
@@ -51,6 +54,33 @@ object GestorPermisosAlmacenamiento {
                 ),
                 REQ_PERMISOS_ALMACENAMIENTO
             )
+        }
+    }
+
+    /**
+     * Valida si Android permite que SyncHide opere con batería sin restricciones (ignorar optimizaciones).
+     */
+    fun estaBateriaSinRestricciones(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    /**
+     * Solicita al sistema la excepción de batería sin restricciones para SyncHide.
+     */
+    @SuppressLint("BatteryLife")
+    fun solicitarBateriaSinRestricciones(activity: Activity) {
+        SesionBloqueo.iniciarFlujoExterno()
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${activity.packageName}")
+            }
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+            }
         }
     }
 }

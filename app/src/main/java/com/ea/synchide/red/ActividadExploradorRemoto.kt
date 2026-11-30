@@ -205,7 +205,10 @@ class ActividadExploradorRemoto : Activity() {
     }
 
     private fun actualizarCabeceraRuta() {
-        txtRutaActual.text = if (rutaActual.isEmpty()) "/ (Almacenamiento)" else "/$rutaActual"
+        val carpetas = entradasActuales.count { it.esDirectorio }
+        val archivos = entradasActuales.size - carpetas
+        val base = if (rutaActual.isEmpty()) "/ (Almacenamiento)" else "/$rutaActual"
+        txtRutaActual.text = "$base · $carpetas carp., $archivos arch."
         btnSubirNivel.isEnabled = rutaActual.isNotEmpty()
         btnSubirNivel.alpha = if (rutaActual.isNotEmpty()) 1f else 0.45f
 

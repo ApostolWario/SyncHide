@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object ProtocoloLan {
 
-    private const val MAX_JSON_BYTES = 1024 * 1024
+    private const val MAX_JSON_BYTES = 16 * 1024 * 1024
 
     fun escribirJson(salida: DataOutputStream, json: JSONObject) {
         val bytes = json.toString().toByteArray(Charsets.UTF_8)

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.CarpetaSincronizacion
@@ -152,34 +153,51 @@ object ServidorSyncLan {
     }
 
     private fun manejarCliente(context: Context, socket: Socket) {
-        socket.use { s ->
-            s.soTimeout = 60_000
-            val entrada = DataInputStream(BufferedInputStream(s.getInputStream()))
-            val salida = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
-            val ipRemota = s.inetAddress?.hostAddress ?: ""
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = try {
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SyncHide:LanRequest")?.apply {
+                setReferenceCounted(false)
+                acquire(120_000L)
+            }
+        } catch (_: Exception) {
+            null
+        }
 
-            try {
-                val cabecera = ProtocoloLan.leerJson(entrada)
-                when (cabecera.optString("accion")) {
-                    "PAIR" -> atenderVinculacion(context, cabecera, ipRemota, salida)
-                    "PING" -> atenderPing(context, cabecera, ipRemota, salida)
-                    "UPLOAD_FILE" -> atenderSubidaDeCliente(context, cabecera, ipRemota, entrada, salida)
-                    "PUSH_FILE_TO_CLIENT" -> atenderArchivoDesdeServidor(context, cabecera, ipRemota, entrada, salida)
-                    "LIST_DIR" -> atenderListarDirectorio(context, cabecera, salida)
-                    "LIST_SYNC_FOLDERS" -> atenderListarCarpetasSync(context, cabecera, salida)
-                    "ADD_SYNC_FOLDER" -> atenderAnadirCarpetaSync(context, cabecera, salida)
-                    "REMOVE_SYNC_FOLDER" -> atenderEliminarCarpetaSync(context, cabecera, salida)
-                    "SET_SYNC_DIRECTION" -> atenderCambiarDireccionSync(context, cabecera, salida)
-                    "GET_THUMBNAIL" -> atenderMiniatura(context, cabecera, salida)
-                    "GET_FILE_INFO" -> atenderInfoArchivo(context, cabecera, salida)
-                    "GET_FILE_RANGE" -> atenderRangoArchivo(context, cabecera, salida)
-                    else -> responderError(salida, "Acción no reconocida.")
-                }
-            } catch (e: Exception) {
+        try {
+            socket.use { s ->
+                s.soTimeout = 60_000
+                val entrada = DataInputStream(BufferedInputStream(s.getInputStream()))
+                val salida = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                val ipRemota = s.inetAddress?.hostAddress ?: ""
+
                 try {
-                    responderError(salida, e.message ?: "Error procesando solicitud.")
-                } catch (_: Exception) {
+                    val cabecera = ProtocoloLan.leerJson(entrada)
+                    when (cabecera.optString("accion")) {
+                        "PAIR" -> atenderVinculacion(context, cabecera, ipRemota, salida)
+                        "PING" -> atenderPing(context, cabecera, ipRemota, salida)
+                        "UPLOAD_FILE" -> atenderSubidaDeCliente(context, cabecera, ipRemota, entrada, salida)
+                        "PUSH_FILE_TO_CLIENT" -> atenderArchivoDesdeServidor(context, cabecera, ipRemota, entrada, salida)
+                        "LIST_DIR" -> atenderListarDirectorio(context, cabecera, salida)
+                        "LIST_SYNC_FOLDERS" -> atenderListarCarpetasSync(context, cabecera, salida)
+                        "ADD_SYNC_FOLDER" -> atenderAnadirCarpetaSync(context, cabecera, salida)
+                        "REMOVE_SYNC_FOLDER" -> atenderEliminarCarpetaSync(context, cabecera, salida)
+                        "SET_SYNC_DIRECTION" -> atenderCambiarDireccionSync(context, cabecera, salida)
+                        "GET_THUMBNAIL" -> atenderMiniatura(context, cabecera, salida)
+                        "GET_FILE_INFO" -> atenderInfoArchivo(context, cabecera, salida)
+                        "GET_FILE_RANGE" -> atenderRangoArchivo(context, cabecera, salida)
+                        else -> responderError(salida, "Acción no reconocida.")
+                    }
+                } catch (e: Exception) {
+                    try {
+                        responderError(salida, e.message ?: "Error procesando solicitud.")
+                    } catch (_: Exception) {
+                    }
                 }
+            }
+        } finally {
+            try {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            } catch (_: Exception) {
             }
         }
     }
@@ -484,7 +502,7 @@ object ServidorSyncLan {
         }.toSet()
 
         val hijos = (dir.listFiles() ?: emptyArray())
-            .filter { !it.name.startsWith(".") }
+            .filter { !ExploradorSaf.esArchivoTemporalSyncHide(it.name) }
             .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
 
         val array = JSONArray()
@@ -924,7 +942,7 @@ object ServidorSyncLan {
         if (!dir.exists()) dir.mkdirs()
 
         val destino = File(dir, nombreArchivo)
-        val temporal = File(dir, ".$nombreArchivo.part")
+        val temporal = File(dir, ".$nombreArchivo.synchide.part")
         val bytes = FileOutputStream(temporal).use { fos ->
             BufferedOutputStream(fos).use { bos -> lector(bos) }
         }

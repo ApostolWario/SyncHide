@@ -67,6 +67,10 @@ object ExploradorSaf {
         return destino
     }
 
+    fun esArchivoTemporalSyncHide(nombre: String): Boolean {
+        return nombre.endsWith(".synchide.tmp") || nombre.endsWith(".synchide.part")
+    }
+
     fun deducirMimeType(nombreArchivo: String): String {
         val ext = nombreArchivo.substringAfterLast('.', "").lowercase()
         if (ext.isEmpty()) return "application/octet-stream"
@@ -76,12 +80,21 @@ object ExploradorSaf {
                 "png" -> "image/png"
                 "webp" -> "image/webp"
                 "gif" -> "image/gif"
+                "bmp" -> "image/bmp"
+                "tif", "tiff" -> "image/tiff"
+                "svg" -> "image/svg+xml"
                 "heic", "heif" -> "image/heif"
+                "dng" -> "image/x-adobe-dng"
                 "mp4", "m4v" -> "video/mp4"
                 "mkv" -> "video/x-matroska"
                 "webm" -> "video/webm"
                 "mov" -> "video/quicktime"
                 "3gp" -> "video/3gpp"
+                "avi" -> "video/x-msvideo"
+                "flv" -> "video/x-flv"
+                "wmv" -> "video/x-ms-wmv"
+                "ts", "mts", "m2ts" -> "video/mp2t"
+                "mpg", "mpeg" -> "video/mpeg"
                 else -> "application/octet-stream"
             }
     }
@@ -216,7 +229,7 @@ object ExploradorSaf {
         val hijos = dir.listFiles() ?: return
         for (hijo in hijos) {
             val nombre = hijo.name
-            if (nombre.isBlank() || nombre.startsWith(".")) continue
+            if (nombre.isBlank() || nombre == "." || nombre == ".." || esArchivoTemporalSyncHide(nombre)) continue
             val rutaRel = if (prefijoRelativo.isEmpty()) nombre else "$prefijoRelativo/$nombre"
             if (hijo.isDirectory) {
                 if (incluirSubcarpetas) {
@@ -269,7 +282,7 @@ object ExploradorSaf {
             while (cursor.moveToNext()) {
                 val docId = if (idxId >= 0) cursor.getString(idxId) else continue
                 val nombre = if (idxNombre >= 0) cursor.getString(idxNombre) else continue
-                if (nombre.isNullOrBlank() || nombre.startsWith(".")) continue
+                if (nombre.isNullOrBlank() || nombre == "." || nombre == ".." || esArchivoTemporalSyncHide(nombre)) continue
 
                 val mime = if (idxMime >= 0) cursor.getString(idxMime).orEmpty() else ""
                 val rutaRel = if (prefijoRelativo.isEmpty()) nombre else "$prefijoRelativo/$nombre"
