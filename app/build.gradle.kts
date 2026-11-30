@@ -11,8 +11,8 @@ android {
         applicationId = "com.ea.synchide"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.0.2-alpha"
+        versionCode = 3
+        versionName = "0.0.3-alpha"
     }
 
     buildTypes {
@@ -31,6 +31,6 @@ android {
     }
 }
 
+// Sin dependencias externas: 100 % marco nativo de Android para sincronización local por Wi-Fi.
 dependencies {
-    implementation("com.google.android.gms:play-services-auth:21.3.0")
 }

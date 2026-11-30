@@ -6,8 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
- * Base de datos SQLite local para carpetas configuradas, índice de archivos sincronizados
- * y registro histórico de eventos.
+ * Base de datos SQLite local para carpetas configuradas, dispositivos SyncHide de confianza,
+ * índice de archivos sincronizados por dispositivo e historial de eventos.
  */
 class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -15,6 +15,8 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     null,
     VERSION_BD
 ) {
+
+    private val prefs = PreferenciasSeguras(context.applicationContext)
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -39,24 +41,8 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
 
-        db.execSQL(
-            """
-            CREATE TABLE archivos_sincronizados (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                carpeta_id INTEGER NOT NULL,
-                uri_documento TEXT NOT NULL,
-                ruta_relativa TEXT NOT NULL,
-                nombre TEXT NOT NULL,
-                tamano INTEGER NOT NULL DEFAULT 0,
-                ultima_modificacion INTEGER NOT NULL DEFAULT 0,
-                id_remoto_drive TEXT NOT NULL,
-                fecha_subida INTEGER NOT NULL DEFAULT 0,
-                estado TEXT NOT NULL DEFAULT 'OK',
-                UNIQUE(carpeta_id, ruta_relativa),
-                FOREIGN KEY(carpeta_id) REFERENCES carpetas(id) ON DELETE CASCADE
-            )
-            """.trimIndent()
-        )
+        crearTablaDispositivos(db)
+        crearTablaArchivosV2(db)
 
         db.execSQL(
             """
@@ -69,12 +55,149 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
 
-        db.execSQL("CREATE INDEX idx_archivos_carpeta ON archivos_sincronizados(carpeta_id)")
         db.execSQL("CREATE INDEX idx_eventos_fecha ON historial_eventos(timestamp DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Migraciones futuras aquí
+        if (oldVersion < 2) {
+            db.execSQL("DROP TABLE IF EXISTS archivos_sincronizados")
+            crearTablaDispositivos(db)
+            crearTablaArchivosV2(db)
+        }
+    }
+
+    private fun crearTablaDispositivos(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS dispositivos_confianza (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_dispositivo TEXT NOT NULL UNIQUE,
+                nombre TEXT NOT NULL,
+                ultima_ip TEXT NOT NULL,
+                puerto INTEGER NOT NULL,
+                clave_cifrada TEXT NOT NULL,
+                activo INTEGER NOT NULL DEFAULT 1,
+                fecha_vinculacion INTEGER NOT NULL DEFAULT 0,
+                ultima_conexion INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun crearTablaArchivosV2(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS archivos_sincronizados (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                carpeta_id INTEGER NOT NULL,
+                id_dispositivo_destino TEXT NOT NULL,
+                uri_documento TEXT NOT NULL,
+                ruta_relativa TEXT NOT NULL,
+                nombre TEXT NOT NULL,
+                tamano INTEGER NOT NULL DEFAULT 0,
+                ultima_modificacion INTEGER NOT NULL DEFAULT 0,
+                fecha_subida INTEGER NOT NULL DEFAULT 0,
+                estado TEXT NOT NULL DEFAULT 'OK',
+                UNIQUE(carpeta_id, id_dispositivo_destino, ruta_relativa),
+                FOREIGN KEY(carpeta_id) REFERENCES carpetas(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_archivos_carpeta_peer ON archivos_sincronizados(carpeta_id, id_dispositivo_destino)")
+    }
+
+    // --- Dispositivos de confianza ---
+
+    fun guardarDispositivoConfianza(dispositivo: DispositivoConfianza): Long {
+        val db = writableDatabase
+        val existente = obtenerDispositivoPorIdRemoto(dispositivo.idDispositivo)
+        val cv = ContentValues().apply {
+            put("id_dispositivo", dispositivo.idDispositivo)
+            put("nombre", dispositivo.nombre)
+            put("ultima_ip", dispositivo.ultimaIp)
+            put("puerto", dispositivo.puerto)
+            put("clave_cifrada", prefs.cifrarSecreto(dispositivo.claveCompartidaBase64))
+            put("activo", if (dispositivo.activo) 1 else 0)
+            put("fecha_vinculacion", dispositivo.fechaVinculacion)
+            put("ultima_conexion", dispositivo.ultimaConexion)
+        }
+        return if (existente != null) {
+            db.update("dispositivos_confianza", cv, "id = ?", arrayOf(existente.id.toString()))
+            existente.id
+        } else {
+            db.insert("dispositivos_confianza", null, cv)
+        }
+    }
+
+    fun obtenerDispositivoPorIdRemoto(idDispositivo: String): DispositivoConfianza? {
+        readableDatabase.query(
+            "dispositivos_confianza",
+            null,
+            "id_dispositivo = ?",
+            arrayOf(idDispositivo),
+            null,
+            null,
+            null
+        ).use { c ->
+            if (c.moveToFirst()) return leerDispositivo(c)
+        }
+        return null
+    }
+
+    fun listarDispositivosConfianza(): List<DispositivoConfianza> {
+        val lista = mutableListOf<DispositivoConfianza>()
+        readableDatabase.query(
+            "dispositivos_confianza",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "id DESC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                lista.add(leerDispositivo(c))
+            }
+        }
+        return lista
+    }
+
+    fun listarDispositivosConfianzaActivos(): List<DispositivoConfianza> {
+        return listarDispositivosConfianza().filter { it.activo }
+    }
+
+    fun actualizarDireccionDispositivo(idDispositivo: String, ip: String, puerto: Int, nombre: String? = null) {
+        val cv = ContentValues().apply {
+            put("ultima_ip", ip)
+            put("puerto", puerto)
+            if (!nombre.isNullOrBlank()) put("nombre", nombre)
+        }
+        writableDatabase.update("dispositivos_confianza", cv, "id_dispositivo = ?", arrayOf(idDispositivo))
+    }
+
+    fun marcarUltimaConexionDispositivo(idDispositivo: String, timestamp: Long = System.currentTimeMillis()) {
+        val cv = ContentValues().apply {
+            put("ultima_conexion", timestamp)
+        }
+        writableDatabase.update("dispositivos_confianza", cv, "id_dispositivo = ?", arrayOf(idDispositivo))
+    }
+
+    fun cambiarEstadoDispositivo(id: Long, activo: Boolean) {
+        val cv = ContentValues().apply { put("activo", if (activo) 1 else 0) }
+        writableDatabase.update("dispositivos_confianza", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun revocarDispositivo(id: Long) {
+        val lista = listarDispositivosConfianza()
+        val objetivo = lista.firstOrNull { it.id == id }
+        writableDatabase.delete("dispositivos_confianza", "id = ?", arrayOf(id.toString()))
+        if (objetivo != null) {
+            writableDatabase.delete(
+                "archivos_sincronizados",
+                "id_dispositivo_destino = ?",
+                arrayOf(objetivo.idDispositivo)
+            )
+        }
     }
 
     // --- Carpetas ---
@@ -149,13 +272,10 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
         return lista
     }
 
-    fun listarCarpetasActivas(): List<CarpetaSincronizacion> {
-        return listarCarpetas().filter { it.activa }
-    }
+    fun listarCarpetasActivas(): List<CarpetaSincronizacion> = listarCarpetas().filter { it.activa }
 
-    fun listarCarpetasCalientes(): List<CarpetaSincronizacion> {
-        return listarCarpetas().filter { it.activa && it.modoCaliente }
-    }
+    fun listarCarpetasCalientes(): List<CarpetaSincronizacion> =
+        listarCarpetas().filter { it.activa && it.modoCaliente }
 
     fun actualizarOpcionesCarpeta(
         id: Long,
@@ -191,15 +311,18 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
         writableDatabase.delete("carpetas", "id = ?", arrayOf(id.toString()))
     }
 
-    // --- Índice de archivos sincronizados ---
+    // --- Índice de archivos sincronizados por carpeta y dispositivo ---
 
-    fun obtenerMapaArchivosPorCarpeta(carpetaId: Long): Map<String, RegistroArchivo> {
+    fun obtenerMapaArchivosPorCarpetaYPeer(
+        carpetaId: Long,
+        idDispositivoDestino: String
+    ): Map<String, RegistroArchivo> {
         val mapa = HashMap<String, RegistroArchivo>()
         readableDatabase.query(
             "archivos_sincronizados",
             null,
-            "carpeta_id = ?",
-            arrayOf(carpetaId.toString()),
+            "carpeta_id = ? AND id_dispositivo_destino = ?",
+            arrayOf(carpetaId.toString(), idDispositivoDestino),
             null,
             null,
             null
@@ -208,12 +331,12 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
                 val reg = RegistroArchivo(
                     id = c.getLong(c.getColumnIndexOrThrow("id")),
                     carpetaId = c.getLong(c.getColumnIndexOrThrow("carpeta_id")),
+                    idDispositivoDestino = c.getString(c.getColumnIndexOrThrow("id_dispositivo_destino")),
                     uriDocumento = c.getString(c.getColumnIndexOrThrow("uri_documento")),
                     rutaRelativa = c.getString(c.getColumnIndexOrThrow("ruta_relativa")),
                     nombre = c.getString(c.getColumnIndexOrThrow("nombre")),
                     tamano = c.getLong(c.getColumnIndexOrThrow("tamano")),
                     ultimaModificacion = c.getLong(c.getColumnIndexOrThrow("ultima_modificacion")),
-                    idRemotoDrive = c.getString(c.getColumnIndexOrThrow("id_remoto_drive")),
                     fechaSubida = c.getLong(c.getColumnIndexOrThrow("fecha_subida")),
                     estado = c.getString(c.getColumnIndexOrThrow("estado"))
                 )
@@ -226,12 +349,12 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     fun guardarRegistroArchivo(registro: RegistroArchivo) {
         val cv = ContentValues().apply {
             put("carpeta_id", registro.carpetaId)
+            put("id_dispositivo_destino", registro.idDispositivoDestino)
             put("uri_documento", registro.uriDocumento)
             put("ruta_relativa", registro.rutaRelativa)
             put("nombre", registro.nombre)
             put("tamano", registro.tamano)
             put("ultima_modificacion", registro.ultimaModificacion)
-            put("id_remoto_drive", registro.idRemotoDrive)
             put("fecha_subida", registro.fechaSubida)
             put("estado", registro.estado)
         }
@@ -245,7 +368,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
 
     fun contarArchivosCarpeta(carpetaId: Long): Int {
         readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM archivos_sincronizados WHERE carpeta_id = ?",
+            "SELECT COUNT(DISTINCT ruta_relativa) FROM archivos_sincronizados WHERE carpeta_id = ?",
             arrayOf(carpetaId.toString())
         ).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
@@ -262,7 +385,6 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             put("mensaje", mensaje)
         }
         db.insert("historial_eventos", null, cv)
-        // Mantener como máximo los últimos 150 eventos
         db.execSQL(
             """
             DELETE FROM historial_eventos WHERE id NOT IN (
@@ -302,6 +424,21 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
         writableDatabase.delete("historial_eventos", null, null)
     }
 
+    private fun leerDispositivo(c: android.database.Cursor): DispositivoConfianza {
+        val claveDescifrada = prefs.descifrarSecreto(c.getString(c.getColumnIndexOrThrow("clave_cifrada"))) ?: ""
+        return DispositivoConfianza(
+            id = c.getLong(c.getColumnIndexOrThrow("id")),
+            idDispositivo = c.getString(c.getColumnIndexOrThrow("id_dispositivo")),
+            nombre = c.getString(c.getColumnIndexOrThrow("nombre")),
+            ultimaIp = c.getString(c.getColumnIndexOrThrow("ultima_ip")),
+            puerto = c.getInt(c.getColumnIndexOrThrow("puerto")),
+            claveCompartidaBase64 = claveDescifrada,
+            activo = c.getInt(c.getColumnIndexOrThrow("activo")) == 1,
+            fechaVinculacion = c.getLong(c.getColumnIndexOrThrow("fecha_vinculacion")),
+            ultimaConexion = c.getLong(c.getColumnIndexOrThrow("ultima_conexion"))
+        )
+    }
+
     private fun leerCarpeta(c: android.database.Cursor): CarpetaSincronizacion {
         return CarpetaSincronizacion(
             id = c.getLong(c.getColumnIndexOrThrow("id")),
@@ -319,7 +456,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val NOMBRE_BD = "synchide.db"
-        private const val VERSION_BD = 1
+        private const val VERSION_BD = 2
 
         @Volatile
         private var instancia: BaseDatosSync? = null

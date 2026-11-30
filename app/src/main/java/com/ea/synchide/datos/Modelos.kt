@@ -2,7 +2,7 @@ package com.ea.synchide.datos
 
 /**
  * Carpeta local seleccionada mediante Storage Access Framework (SAF)
- * para sincronizar con una carpeta en Google Drive.
+ * para sincronizar con dispositivos SyncHide de confianza en la red Wi-Fi.
  */
 data class CarpetaSincronizacion(
     val id: Long = 0L,
@@ -18,18 +18,44 @@ data class CarpetaSincronizacion(
 )
 
 /**
- * Estado persistido de cada archivo ya respaldado para evitar subidas duplicadas
- * y detectar cambios por tamaño o fecha de modificación.
+ * Dispositivo SyncHide descubierto en la red local Wi-Fi (aún no vinculado o ya conocido).
+ */
+data class DispositivoDescubierto(
+    val idDispositivo: String,
+    val nombre: String,
+    val ip: String,
+    val puerto: Int,
+    val vistoEnMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Dispositivo SyncHide con relación de confianza establecida mediante vinculación.
+ * La clave compartida se almacena cifrada con Android Keystore.
+ */
+data class DispositivoConfianza(
+    val id: Long = 0L,
+    val idDispositivo: String,
+    val nombre: String,
+    val ultimaIp: String,
+    val puerto: Int,
+    val claveCompartidaBase64: String,
+    val activo: Boolean = true,
+    val fechaVinculacion: Long = System.currentTimeMillis(),
+    val ultimaConexion: Long = 0L
+)
+
+/**
+ * Estado persistido de cada archivo sincronizado hacia un dispositivo de confianza concreto.
  */
 data class RegistroArchivo(
     val id: Long = 0L,
     val carpetaId: Long,
+    val idDispositivoDestino: String,
     val uriDocumento: String,
     val rutaRelativa: String,
     val nombre: String,
     val tamano: Long,
     val ultimaModificacion: Long,
-    val idRemotoDrive: String,
     val fechaSubida: Long,
     val estado: String = "OK"
 )
@@ -68,7 +94,7 @@ enum class ModoProgramacion(val codigo: String) {
 }
 
 /**
- * Resumen de una ejecución de sincronización.
+ * Resumen de una ejecución de sincronización en red local.
  */
 data class ResultadoSincronizacion(
     val subidos: Int = 0,
@@ -79,13 +105,3 @@ data class ResultadoSincronizacion(
 ) {
     val totalCambios: Int get() = subidos + actualizados
 }
-
-/**
- * Información básica de la cuenta Google conectada.
- */
-data class InfoCuentaGoogle(
-    val correo: String,
-    val nombre: String,
-    val usoBytes: Long,
-    val limiteBytes: Long
-)

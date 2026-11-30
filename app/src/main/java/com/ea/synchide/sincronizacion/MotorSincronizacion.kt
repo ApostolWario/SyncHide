@@ -9,17 +9,19 @@ import android.net.Uri
 import android.os.BatteryManager
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.CarpetaSincronizacion
+import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.RegistroArchivo
 import com.ea.synchide.datos.ResultadoSincronizacion
-import com.ea.synchide.nube.ClienteGoogleDrive
-import com.ea.synchide.nube.OAuthGoogle
+import com.ea.synchide.red.ClienteSyncLan
+import com.ea.synchide.red.DescubridorLan
 import com.ea.synchide.widget.WidgetAcceso
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Motor central que compara los directorios SAF locales con el índice SQLite
- * y sube los archivos nuevos o modificados a Google Drive.
+ * y transfiere los archivos nuevos o modificados (cifrados con AES-256-GCM)
+ * hacia todos los dispositivos SyncHide de confianza activos en la red local Wi-Fi.
  */
 object MotorSincronizacion {
 
@@ -30,7 +32,7 @@ object MotorSincronizacion {
     fun estaSincronizando(): Boolean = enEjecucion.get()
 
     /**
-     * Sincroniza todas las carpetas activas (manual o programada).
+     * Sincroniza todas las carpetas activas hacia todos los dispositivos de confianza activos.
      */
     fun sincronizarTodas(
         context: Context,
@@ -84,8 +86,9 @@ object MotorSincronizacion {
                 return ResultadoSincronizacion(mensaje = "No hay carpetas activas configuradas.")
             }
 
-            if (!prefs.estaConectadoGoogle()) {
-                val msg = "Conecta una cuenta de Google antes de sincronizar."
+            val peers = db.listarDispositivosConfianzaActivos()
+            if (peers.isEmpty()) {
+                val msg = "Vincula al menos un dispositivo SyncHide de confianza en Red Wi-Fi."
                 if (origen != "Caliente") db.registrarEvento("AVISO", msg)
                 return ResultadoSincronizacion(errores = 1, mensaje = msg)
             }
@@ -96,9 +99,8 @@ object MotorSincronizacion {
                 return ResultadoSincronizacion(mensaje = falloRestriccion)
             }
 
-            val token = OAuthGoogle(appCtx).obtenerTokenValido()
-            val drive = ClienteGoogleDrive(token)
-            val idRaiz = drive.asegurarCarpeta(prefs.nombreCarpetaRaizDrive, null)
+            // Sonda rápida UDP para refrescar direcciones IP en la Wi-Fi antes de conectar
+            DescubridorLan.enviarSondaUdp(appCtx)
 
             var totalSubidos = 0
             var totalActualizados = 0
@@ -106,27 +108,66 @@ object MotorSincronizacion {
             var totalErrores = 0
 
             for (carpeta in carpetas) {
-                try {
-                    val res = procesarCarpeta(appCtx, db, drive, idRaiz, carpeta)
-                    totalSubidos += res.subidos
-                    totalActualizados += res.actualizados
-                    totalOmitidos += res.omitidos
-                    totalErrores += res.errores
+                val treeUri = Uri.parse(carpeta.uriArbol)
+                val archivosLocales = try {
+                    ExploradorSaf.listarArchivos(appCtx, treeUri, carpeta.incluirSubcarpetas)
                 } catch (e: Exception) {
                     totalErrores++
-                    val detalle = e.message ?: "Error desconocido"
+                    val err = e.message ?: "No se pudo leer la carpeta local."
                     db.actualizarResultadoCarpeta(
                         id = carpeta.id,
                         ultimaSync = System.currentTimeMillis(),
                         archivosSubidos = db.contarArchivosCarpeta(carpeta.id),
-                        estadoUltimo = "Error: ${detalle.take(60)}"
+                        estadoUltimo = "Error: ${err.take(55)}"
                     )
-                    db.registrarEvento("ERROR", "[$origen] ${carpeta.nombreMostrar}: $detalle")
+                    db.registrarEvento("ERROR", "[$origen] ${carpeta.nombreMostrar}: $err")
+                    continue
                 }
+
+                var subidosCarpeta = 0
+                var actualizadosCarpeta = 0
+                var erroresCarpeta = 0
+
+                for (peerBase in peers) {
+                    val peer = db.obtenerDispositivoPorIdRemoto(peerBase.idDispositivo) ?: peerBase
+                    try {
+                        val res = sincronizarCarpetaConPeer(appCtx, db, carpeta, archivosLocales, peer)
+                        subidosCarpeta += res.subidos
+                        actualizadosCarpeta += res.actualizados
+                        totalOmitidos += res.omitidos
+                        erroresCarpeta += res.errores
+                    } catch (e: Exception) {
+                        erroresCarpeta++
+                        val detalle = e.message ?: "Sin respuesta en ${peer.ultimaIp}"
+                        db.registrarEvento(
+                            "ERROR",
+                            "[$origen] ${carpeta.nombreMostrar} → ${peer.nombre}: $detalle"
+                        )
+                    }
+                }
+
+                totalSubidos += subidosCarpeta
+                totalActualizados += actualizadosCarpeta
+                totalErrores += erroresCarpeta
+
+                val totalIndexados = db.contarArchivosCarpeta(carpeta.id)
+                val cambiosCarpeta = subidosCarpeta + actualizadosCarpeta
+                val estadoTexto = when {
+                    erroresCarpeta > 0 && cambiosCarpeta > 0 -> "Parcial (+$cambiosCarpeta, $erroresCarpeta err.)"
+                    erroresCarpeta > 0 -> "Dispositivo no accesible ($erroresCarpeta err.)"
+                    cambiosCarpeta > 0 -> "Sincronizada (+$cambiosCarpeta)"
+                    else -> "Al día ($totalIndexados archivos)"
+                }
+                db.actualizarResultadoCarpeta(
+                    id = carpeta.id,
+                    ultimaSync = System.currentTimeMillis(),
+                    archivosSubidos = totalIndexados,
+                    estadoUltimo = estadoTexto
+                )
             }
 
             val resumen = buildString {
-                append("Subidos: ").append(totalSubidos)
+                append("Enviados: ").append(totalSubidos)
                 if (totalActualizados > 0) append(", actualizados: ").append(totalActualizados)
                 if (totalErrores > 0) append(", errores: ").append(totalErrores)
                 if (totalSubidos == 0 && totalActualizados == 0 && totalErrores == 0) {
@@ -153,7 +194,7 @@ object MotorSincronizacion {
                 mensaje = resumen
             )
         } catch (e: Exception) {
-            val msg = e.message ?: "Error inesperado durante la sincronización."
+            val msg = e.message ?: "Error inesperado durante la sincronización Wi-Fi."
             db.registrarEvento("ERROR", "[$origen] $msg")
             notificarCambiosUi(appCtx)
             return ResultadoSincronizacion(errores = 1, mensaje = msg)
@@ -162,17 +203,14 @@ object MotorSincronizacion {
         }
     }
 
-    private fun procesarCarpeta(
+    private fun sincronizarCarpetaConPeer(
         context: Context,
         db: BaseDatosSync,
-        drive: ClienteGoogleDrive,
-        idRaizDrive: String,
-        carpeta: CarpetaSincronizacion
+        carpeta: CarpetaSincronizacion,
+        archivosLocales: List<ArchivoLocalSaf>,
+        peer: DispositivoConfianza
     ): ResultadoSincronizacion {
-        val treeUri = Uri.parse(carpeta.uriArbol)
-        val archivosLocales = ExploradorSaf.listarArchivos(context, treeUri, carpeta.incluirSubcarpetas)
-        val indicePrevio = db.obtenerMapaArchivosPorCarpeta(carpeta.id)
-
+        val indicePrevio = db.obtenerMapaArchivosPorCarpetaYPeer(carpeta.id, peer.idDispositivo)
         val pendientes = archivosLocales.filter { local ->
             val reg = indicePrevio[local.rutaRelativa]
             reg == null ||
@@ -181,17 +219,9 @@ object MotorSincronizacion {
         }
 
         if (pendientes.isEmpty()) {
-            val totalIndexados = db.contarArchivosCarpeta(carpeta.id)
-            db.actualizarResultadoCarpeta(
-                id = carpeta.id,
-                ultimaSync = System.currentTimeMillis(),
-                archivosSubidos = totalIndexados,
-                estadoUltimo = "Al día ($totalIndexados archivos)"
-            )
             return ResultadoSincronizacion(omitidos = archivosLocales.size)
         }
 
-        val idCarpetaDestino = drive.asegurarCarpeta(carpeta.carpetaRemota, idRaizDrive)
         var subidos = 0
         var actualizados = 0
         var errores = 0
@@ -199,48 +229,40 @@ object MotorSincronizacion {
         for (archivo in pendientes) {
             val previo = indicePrevio[archivo.rutaRelativa]
             try {
-                val idPadreFinal = drive.asegurarRutaSubcarpetas(archivo.subcarpetaRelativa, idCarpetaDestino)
-                val idRemoto = drive.subirOActualizarArchivo(
-                    nombre = archivo.nombre,
+                ClienteSyncLan.subirArchivo(
+                    context = context,
+                    peer = peer,
+                    carpetaRemota = carpeta.carpetaRemota,
+                    rutaRelativa = archivo.rutaRelativa,
                     mimeType = archivo.mimeType,
-                    idCarpetaPadre = idPadreFinal,
-                    idRemotoExistente = previo?.idRemotoDrive,
-                    tamanoBytes = archivo.tamano,
+                    tamano = archivo.tamano,
                     abrirEntrada = { context.contentResolver.openInputStream(archivo.uriDocumento) }
                 )
 
                 db.guardarRegistroArchivo(
                     RegistroArchivo(
                         carpetaId = carpeta.id,
+                        idDispositivoDestino = peer.idDispositivo,
                         uriDocumento = archivo.uriDocumento.toString(),
                         rutaRelativa = archivo.rutaRelativa,
                         nombre = archivo.nombre,
                         tamano = archivo.tamano,
                         ultimaModificacion = archivo.ultimaModificacion,
-                        idRemotoDrive = idRemoto,
                         fechaSubida = System.currentTimeMillis(),
                         estado = "OK"
                     )
                 )
+                db.marcarUltimaConexionDispositivo(peer.idDispositivo)
                 if (previo == null) subidos++ else actualizados++
             } catch (e: Exception) {
                 errores++
-                db.registrarEvento("ERROR", "Archivo '${archivo.nombre}': ${e.message ?: "fallo"}")
+                db.registrarEvento("ERROR", "Archivo '${archivo.nombre}' → ${peer.nombre}: ${e.message ?: "fallo"}")
+                // Si el peer no responde por red, evitar reintentar todos los demás archivos de golpe
+                if (e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.NoRouteToHostException) {
+                    break
+                }
             }
         }
-
-        val totalIndexados = db.contarArchivosCarpeta(carpeta.id)
-        val estadoTexto = if (errores > 0) {
-            "Parcial (+${subidos + actualizados}, $errores err.)"
-        } else {
-            "Sincronizada (+${subidos + actualizados})"
-        }
-        db.actualizarResultadoCarpeta(
-            id = carpeta.id,
-            ultimaSync = System.currentTimeMillis(),
-            archivosSubidos = totalIndexados,
-            estadoUltimo = estadoTexto
-        )
 
         return ResultadoSincronizacion(
             subidos = subidos,
@@ -258,15 +280,9 @@ object MotorSincronizacion {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val redActiva = cm?.activeNetwork
         val capacidades = if (redActiva != null) cm.getNetworkCapabilities(redActiva) else null
-        val tieneInternet = capacidades?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        if (!tieneInternet) {
-            return "Sin conexión a Internet."
-        }
-        if (!ignorarRestricciones && prefs.soloWifi) {
-            val esWifi = capacidades?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            if (!esWifi) {
-                return "En espera de red Wi-Fi según la configuración."
-            }
+        val esWifi = capacidades?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        if (!esWifi && (prefs.soloWifi || !ignorarRestricciones)) {
+            return "Conéctate a la red Wi-Fi local para sincronizar."
         }
         if (!ignorarRestricciones && prefs.soloCargando) {
             val bateriaIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

@@ -21,6 +21,8 @@ import android.provider.MediaStore
 import com.ea.synchide.R
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.red.DescubridorLan
+import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
 
 /**
@@ -74,6 +76,11 @@ class ServicioMonitor : Service() {
         }
 
         iniciarPrimerPlano(construirTextoEstado())
+        val prefs = PreferenciasSeguras(this)
+        if (prefs.receptorWifiActivo) {
+            ServidorSyncLan.iniciar(this)
+            DescubridorLan.iniciarBusqueda(this)
+        }
         registrarObservadores()
         manejador.removeCallbacks(tareaRevisionPeriodica)
         manejador.postDelayed(tareaDebouncedSync, 2_000L)
@@ -212,11 +219,14 @@ class ServicioMonitor : Service() {
     }
 
     private fun construirTextoEstado(): String {
-        val n = BaseDatosSync.obtener(this).listarCarpetasCalientes().size
+        val db = BaseDatosSync.obtener(this)
+        val n = db.listarCarpetasCalientes().size
+        val peers = db.listarDispositivosConfianzaActivos().size
+        val sufijoReceptor = if (ServidorSyncLan.estaActivo()) " · Receptor Wi-Fi" else ""
         return if (n == 0) {
-            "Sin carpetas en modo caliente"
+            "Red local ($peers vinculados)$sufijoReceptor"
         } else {
-            "Vigilando $n carpeta(s) para subida automática"
+            "Vigilando $n carpeta(s) → $peers disp.$sufijoReceptor"
         }
     }
 

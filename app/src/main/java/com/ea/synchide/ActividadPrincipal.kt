@@ -1,22 +1,19 @@
 package com.ea.synchide
 
 import android.Manifest
-import android.accounts.AccountManager
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
-import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -35,12 +32,18 @@ import android.widget.TextView
 import android.widget.Toast
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.CarpetaSincronizacion
+import com.ea.synchide.datos.DispositivoConfianza
+import com.ea.synchide.datos.DispositivoDescubierto
 import com.ea.synchide.datos.EstiloWidget
 import com.ea.synchide.datos.ModoProgramacion
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.datos.ResultadoSincronizacion
 import com.ea.synchide.datos.SesionBloqueo
-import com.ea.synchide.nube.AuthGmailNativo
-import com.ea.synchide.nube.OAuthGoogle
+import com.ea.synchide.red.ClienteSyncLan
+import com.ea.synchide.red.DescubridorLan
+import com.ea.synchide.red.GestorVinculacion
+import com.ea.synchide.red.ProtocoloLan
+import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
 import com.ea.synchide.seguridad.GestorVisibilidad
 import com.ea.synchide.sincronizacion.ExploradorSaf
@@ -55,14 +58,15 @@ import java.util.concurrent.Executors
 
 /**
  * Pantalla principal de SyncHide: gestión de carpetas locales SAF,
- * sincronización en caliente y programada con Google Drive, ocultación
- * del icono en el launcher y configuración de PIN y widget discreto.
+ * descubrimiento y vinculación de confianza entre dispositivos SyncHide en Wi-Fi local,
+ * modo detección en caliente, programación de tareas, ocultación del icono y PIN/widget.
  */
 class ActividadPrincipal : Activity() {
 
     private lateinit var prefs: PreferenciasSeguras
     private lateinit var db: BaseDatosSync
     private val ejecutor = Executors.newSingleThreadExecutor()
+    private val handlerUi = Handler(Looper.getMainLooper())
 
     private var pestanaActual = TAB_CARPETAS
     private var actualizandoControles = false
@@ -72,17 +76,17 @@ class ActividadPrincipal : Activity() {
     private lateinit var btnBloquearAhora: Button
     private lateinit var tabCarpetas: TextView
     private lateinit var tabHorario: TextView
-    private lateinit var tabNube: TextView
+    private lateinit var tabRed: TextView
     private lateinit var tabSeguridad: TextView
 
     // Paneles
     private lateinit var panelCarpetas: LinearLayout
     private lateinit var panelHorario: LinearLayout
-    private lateinit var panelNube: LinearLayout
+    private lateinit var panelRed: LinearLayout
     private lateinit var panelSeguridad: LinearLayout
 
     // Panel Carpetas
-    private lateinit var txtResumenCuenta: TextView
+    private lateinit var txtResumenRed: TextView
     private lateinit var txtResumenSync: TextView
     private lateinit var progresoSync: ProgressBar
     private lateinit var btnSincronizarTodo: Button
@@ -107,24 +111,23 @@ class ActividadPrincipal : Activity() {
     private lateinit var swIniciarSistema: Switch
     private lateinit var btnGuardarHorario: Button
 
-    // Panel Nube (Google)
-    private lateinit var txtEstadoCuenta: TextView
-    private lateinit var txtCuotaDrive: TextView
-    private lateinit var btnProbarConexion: Button
-    private lateinit var btnDesconectarGoogle: Button
-    private lateinit var btnConectarGmailNativo: Button
-    private lateinit var btnGuardarRaizDrive: Button
-    private lateinit var txtSha1App: TextView
-    private lateinit var btnCopiarSha1: Button
-    private lateinit var btnToggleAvanzadoGoogle: TextView
-    private lateinit var panelOAuthAvanzado: LinearLayout
-    private lateinit var edtClientId: EditText
-    private lateinit var edtClientSecret: EditText
-    private lateinit var edtCarpetaRaizDrive: EditText
-    private lateinit var btnConectarGoogle: Button
-    private lateinit var btnTokenManual: Button
-    private var correoPendienteGmail: String? = null
-    private var huellaSha1Actual: String = ""
+    // Panel Red Wi-Fi
+    private lateinit var txtInfoDispositivoLocal: TextView
+    private lateinit var edtNombreDispositivo: EditText
+    private lateinit var btnGuardarNombreDispositivo: Button
+    private lateinit var swReceptorWifi: Switch
+    private lateinit var txtCarpetaRecepcion: TextView
+    private lateinit var btnElegirCarpetaRecepcion: Button
+    private lateinit var cajaCodigoVinculacion: LinearLayout
+    private lateinit var txtCodigoVinculacion: TextView
+    private lateinit var txtExpiraCodigo: TextView
+    private lateinit var btnGenerarCodigo: Button
+    private lateinit var btnBuscarDispositivos: Button
+    private lateinit var btnVincularManualIp: Button
+    private lateinit var txtSinDescubiertos: TextView
+    private lateinit var contenedorDescubiertos: LinearLayout
+    private lateinit var txtSinConfianza: TextView
+    private lateinit var contenedorConfianza: LinearLayout
 
     // Panel Seguridad
     private lateinit var txtEstadoPin: TextView
@@ -143,6 +146,15 @@ class ActividadPrincipal : Activity() {
     private val receptorActualizacion = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             refrescarTodo()
+        }
+    }
+
+    private val refrescoCuentaAtrasCodigo = object : Runnable {
+        override fun run() {
+            actualizarVistaCodigoVinculacion()
+            if (GestorVinculacion.obtenerCodigoVigente() != null) {
+                handlerUi.postDelayed(this, 1000L)
+            }
         }
     }
 
@@ -171,6 +183,11 @@ class ActividadPrincipal : Activity() {
         configurarSpinners()
         configurarEventos()
 
+        if (prefs.receptorWifiActivo) {
+            ServidorSyncLan.iniciar(this)
+        }
+        DescubridorLan.iniciarBusqueda(this)
+
         pestanaActual = intent?.getIntExtra(EXTRA_TAB_INICIAL, TAB_CARPETAS) ?: TAB_CARPETAS
         mostrarPestana(pestanaActual)
         refrescarTodo()
@@ -192,11 +209,21 @@ class ActividadPrincipal : Activity() {
         }
         SesionBloqueo.registrarActividad()
         registrarReceptorUi()
+        if (prefs.receptorWifiActivo && !ServidorSyncLan.estaActivo()) {
+            ServidorSyncLan.iniciar(this)
+        }
+        DescubridorLan.iniciarBusqueda(this)
         refrescarTodo()
+        handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
+        handlerUi.post(refrescoCuentaAtrasCodigo)
     }
 
     override fun onPause() {
+        handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         anularReceptorUi()
+        if (!prefs.monitorCalienteActivo) {
+            DescubridorLan.detenerBusqueda()
+        }
         super.onPause()
     }
 
@@ -206,6 +233,7 @@ class ActividadPrincipal : Activity() {
     }
 
     override fun onDestroy() {
+        handlerUi.removeCallbacksAndMessages(null)
         ejecutor.shutdown()
         super.onDestroy()
     }
@@ -255,15 +283,15 @@ class ActividadPrincipal : Activity() {
         btnBloquearAhora = findViewById(R.id.btnBloquearAhora)
         tabCarpetas = findViewById(R.id.tabCarpetas)
         tabHorario = findViewById(R.id.tabHorario)
-        tabNube = findViewById(R.id.tabNube)
+        tabRed = findViewById(R.id.tabRed)
         tabSeguridad = findViewById(R.id.tabSeguridad)
 
         panelCarpetas = findViewById(R.id.panelCarpetas)
         panelHorario = findViewById(R.id.panelHorario)
-        panelNube = findViewById(R.id.panelNube)
+        panelRed = findViewById(R.id.panelRed)
         panelSeguridad = findViewById(R.id.panelSeguridad)
 
-        txtResumenCuenta = findViewById(R.id.txtResumenCuenta)
+        txtResumenRed = findViewById(R.id.txtResumenRed)
         txtResumenSync = findViewById(R.id.txtResumenSync)
         progresoSync = findViewById(R.id.progresoSync)
         btnSincronizarTodo = findViewById(R.id.btnSincronizarTodo)
@@ -287,24 +315,22 @@ class ActividadPrincipal : Activity() {
         swIniciarSistema = findViewById(R.id.swIniciarSistema)
         btnGuardarHorario = findViewById(R.id.btnGuardarHorario)
 
-        txtEstadoCuenta = findViewById(R.id.txtEstadoCuenta)
-        txtCuotaDrive = findViewById(R.id.txtCuotaDrive)
-        btnProbarConexion = findViewById(R.id.btnProbarConexion)
-        btnDesconectarGoogle = findViewById(R.id.btnDesconectarGoogle)
-        btnConectarGmailNativo = findViewById(R.id.btnConectarGmailNativo)
-        btnGuardarRaizDrive = findViewById(R.id.btnGuardarRaizDrive)
-        txtSha1App = findViewById(R.id.txtSha1App)
-        btnCopiarSha1 = findViewById(R.id.btnCopiarSha1)
-        btnToggleAvanzadoGoogle = findViewById(R.id.btnToggleAvanzadoGoogle)
-        panelOAuthAvanzado = findViewById(R.id.panelOAuthAvanzado)
-        edtClientId = findViewById(R.id.edtClientId)
-        edtClientSecret = findViewById(R.id.edtClientSecret)
-        edtCarpetaRaizDrive = findViewById(R.id.edtCarpetaRaizDrive)
-        btnConectarGoogle = findViewById(R.id.btnConectarGoogle)
-        btnTokenManual = findViewById(R.id.btnTokenManual)
-
-        huellaSha1Actual = AuthGmailNativo.obtenerHuellaSha1App(this)
-        txtSha1App.text = "SHA-1: $huellaSha1Actual"
+        txtInfoDispositivoLocal = findViewById(R.id.txtInfoDispositivoLocal)
+        edtNombreDispositivo = findViewById(R.id.edtNombreDispositivo)
+        btnGuardarNombreDispositivo = findViewById(R.id.btnGuardarNombreDispositivo)
+        swReceptorWifi = findViewById(R.id.swReceptorWifi)
+        txtCarpetaRecepcion = findViewById(R.id.txtCarpetaRecepcion)
+        btnElegirCarpetaRecepcion = findViewById(R.id.btnElegirCarpetaRecepcion)
+        cajaCodigoVinculacion = findViewById(R.id.cajaCodigoVinculacion)
+        txtCodigoVinculacion = findViewById(R.id.txtCodigoVinculacion)
+        txtExpiraCodigo = findViewById(R.id.txtExpiraCodigo)
+        btnGenerarCodigo = findViewById(R.id.btnGenerarCodigo)
+        btnBuscarDispositivos = findViewById(R.id.btnBuscarDispositivos)
+        btnVincularManualIp = findViewById(R.id.btnVincularManualIp)
+        txtSinDescubiertos = findViewById(R.id.txtSinDescubiertos)
+        contenedorDescubiertos = findViewById(R.id.contenedorDescubiertos)
+        txtSinConfianza = findViewById(R.id.txtSinConfianza)
+        contenedorConfianza = findViewById(R.id.contenedorConfianza)
 
         txtEstadoPin = findViewById(R.id.txtEstadoPin)
         btnConfigurarPin = findViewById(R.id.btnConfigurarPin)
@@ -343,7 +369,7 @@ class ActividadPrincipal : Activity() {
     private fun configurarEventos() {
         tabCarpetas.setOnClickListener { mostrarPestana(TAB_CARPETAS) }
         tabHorario.setOnClickListener { mostrarPestana(TAB_HORARIO) }
-        tabNube.setOnClickListener { mostrarPestana(TAB_NUBE) }
+        tabRed.setOnClickListener { mostrarPestana(TAB_RED) }
         tabSeguridad.setOnClickListener { mostrarPestana(TAB_SEGURIDAD) }
 
         btnBloquearAhora.setOnClickListener {
@@ -352,7 +378,7 @@ class ActividadPrincipal : Activity() {
         }
 
         // --- Carpetas ---
-        btnAnadirCarpeta.setOnClickListener { abrirSelectorCarpeta() }
+        btnAnadirCarpeta.setOnClickListener { abrirSelectorCarpeta(REQ_SELECCIONAR_CARPETA, escritura = false) }
 
         btnSincronizarTodo.setOnClickListener {
             ejecutarSyncEnFondo {
@@ -413,80 +439,55 @@ class ActividadPrincipal : Activity() {
             mostrarAviso("Programación guardada: $resumen")
         }
 
-        // --- Google Drive ---
-        btnConectarGmailNativo.setOnClickListener {
-            guardarCamposOAuth()
-            iniciarSelectorCuentaGmail()
+        // --- Red Wi-Fi local y vinculación ---
+        btnGuardarNombreDispositivo.setOnClickListener {
+            prefs.nombreDispositivoLocal = edtNombreDispositivo.text.toString()
+            if (ServidorSyncLan.estaActivo()) {
+                DescubridorLan.iniciarAnuncio(this, ServidorSyncLan.puertoActivo)
+            }
+            refrescarRed()
+            mostrarAviso("Nombre actualizado: ${prefs.nombreDispositivoLocal}")
         }
 
-        btnGuardarRaizDrive.setOnClickListener {
-            prefs.nombreCarpetaRaizDrive = edtCarpetaRaizDrive.text.toString()
-            refrescarCarpetas()
-            mostrarAviso("Carpeta raíz en Drive: /${prefs.nombreCarpetaRaizDrive}")
-        }
-
-        btnCopiarSha1.setOnClickListener {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("SHA-1 SyncHide", huellaSha1Actual))
-            mostrarAviso("Huella SHA-1 copiada al portapapeles.")
-        }
-
-        btnToggleAvanzadoGoogle.setOnClickListener {
-            val mostrar = panelOAuthAvanzado.visibility != View.VISIBLE
-            panelOAuthAvanzado.visibility = if (mostrar) View.VISIBLE else View.GONE
-            btnToggleAvanzadoGoogle.text = if (mostrar) {
-                "▾ Opciones avanzadas (Client ID / Token manual)"
+        swReceptorWifi.setOnCheckedChangeListener { _, activo ->
+            if (actualizandoControles) return@setOnCheckedChangeListener
+            prefs.receptorWifiActivo = activo
+            if (activo) {
+                val puerto = ServidorSyncLan.iniciar(this)
+                db.registrarEvento("RED", "Receptor Wi-Fi iniciado en puerto $puerto.")
             } else {
-                "▸ Opciones avanzadas (Client ID / Token manual)"
+                GestorVinculacion.cancelarCodigoTemporal()
+                ServidorSyncLan.detener(this)
+                db.registrarEvento("RED", "Receptor Wi-Fi detenido.")
             }
+            refrescarRed()
         }
 
-        btnConectarGoogle.setOnClickListener {
-            guardarCamposOAuth()
-            try {
-                val intentAuth = OAuthGoogle(this).crearIntentAutorizacion()
-                SesionBloqueo.iniciarFlujoExterno()
-                startActivity(intentAuth)
-            } catch (e: Exception) {
-                mostrarAviso(e.message ?: "No se pudo abrir el inicio de sesión de Google.")
+        btnElegirCarpetaRecepcion.setOnClickListener {
+            abrirSelectorCarpeta(REQ_CARPETA_RECEPCION, escritura = true)
+        }
+
+        btnGenerarCodigo.setOnClickListener {
+            if (!ServidorSyncLan.estaActivo()) {
+                prefs.receptorWifiActivo = true
+                ServidorSyncLan.iniciar(this)
             }
+            GestorVinculacion.generarCodigoTemporal()
+            handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
+            handlerUi.post(refrescoCuentaAtrasCodigo)
+            refrescarRed()
+            mostrarAviso("Código de vinculación activo durante 3 minutos.")
         }
 
-        btnTokenManual.setOnClickListener {
-            guardarCamposOAuth()
-            mostrarDialogoTokenManual()
+        btnBuscarDispositivos.setOnClickListener {
+            DescubridorLan.iniciarBusqueda(this)
+            DescubridorLan.enviarSondaUdp(this)
+            mostrarAviso("Buscando otros dispositivos SyncHide en tu red Wi-Fi…")
+            handlerUi.postDelayed({ refrescarRed() }, 1500L)
         }
 
-        btnProbarConexion.setOnClickListener {
-            guardarCamposOAuth()
-            progresoSync.visibility = View.VISIBLE
-            ejecutor.execute {
-                val msg = try {
-                    val info = OAuthGoogle(applicationContext).probarConexion()
-                    db.registrarEvento("GOOGLE", "Conexión verificada (${info.correo})")
-                    "Conexión correcta: ${info.correo.ifEmpty { "Google Drive" }}"
-                } catch (e: Exception) {
-                    e.message ?: "Error al verificar la conexión."
-                }
-                runOnUiThread {
-                    progresoSync.visibility = View.GONE
-                    refrescarTodo()
-                    mostrarAviso(msg)
-                }
-            }
-        }
-
-        btnDesconectarGoogle.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Desconectar cuenta Google")
-                .setMessage("Se eliminarán los tokens locales. Tus archivos ya respaldados en Google Drive se conservarán.")
-                .setPositiveButton("Desconectar") { _, _ ->
-                    prefs.cerrarSesionGoogle()
-                    db.registrarEvento("GOOGLE", "Cuenta Google desconectada.")
-                    refrescarTodo()
-                }
-                .setNegativeButton("Cancelar", null)
-                .show()
+        btnVincularManualIp.setOnClickListener {
+            mostrarDialogoVincularManualIp()
         }
 
         // --- Seguridad y ocultación ---
@@ -550,13 +551,13 @@ class ActividadPrincipal : Activity() {
         pestanaActual = tab
         panelCarpetas.visibility = if (tab == TAB_CARPETAS) View.VISIBLE else View.GONE
         panelHorario.visibility = if (tab == TAB_HORARIO) View.VISIBLE else View.GONE
-        panelNube.visibility = if (tab == TAB_NUBE) View.VISIBLE else View.GONE
+        panelRed.visibility = if (tab == TAB_RED) View.VISIBLE else View.GONE
         panelSeguridad.visibility = if (tab == TAB_SEGURIDAD) View.VISIBLE else View.GONE
 
         val tabs = listOf(
             TAB_CARPETAS to tabCarpetas,
             TAB_HORARIO to tabHorario,
-            TAB_NUBE to tabNube,
+            TAB_RED to tabRed,
             TAB_SEGURIDAD to tabSeguridad
         )
         for ((indice, vista) in tabs) {
@@ -574,16 +575,17 @@ class ActividadPrincipal : Activity() {
         btnBloquearAhora.visibility = if (prefs.tienePinConfigurado()) View.VISIBLE else View.GONE
         refrescarCarpetas()
         refrescarHorario()
-        refrescarNube()
+        refrescarRed()
         refrescarSeguridad()
     }
 
     private fun refrescarCarpetas() {
-        val correo = prefs.correoCuentaGoogle
-        txtResumenCuenta.text = if (prefs.estaConectadoGoogle()) {
-            "Google Drive: ${correo.ifEmpty { "Conectado" }}"
-        } else {
-            "Google Drive: sin conectar (ve a pestaña Google)"
+        val peersActivos = db.listarDispositivosConfianzaActivos()
+        val enLinea = peersActivos.count { GestorVinculacion.estaEnLinea(it.idDispositivo) }
+        txtResumenRed.text = when {
+            peersActivos.isEmpty() -> "Red Wi-Fi: sin dispositivos vinculados (ve a Red Wi-Fi)"
+            enLinea > 0 -> "Red Wi-Fi: ${peersActivos.size} de confianza ($enLinea en línea)"
+            else -> "Red Wi-Fi: ${peersActivos.size} dispositivo(s) de confianza"
         }
 
         val ultima = prefs.ultimaSyncGlobal
@@ -614,7 +616,7 @@ class ActividadPrincipal : Activity() {
         val btnQuitar = vista.findViewById<Button>(R.id.btnQuitarCarpeta)
 
         txtNombre.text = carpeta.nombreMostrar
-        txtDestino.text = "Drive: /${prefs.nombreCarpetaRaizDrive}/${carpeta.carpetaRemota}"
+        txtDestino.text = "Destino en receptor: /${prefs.nombreDispositivoLocal}/${carpeta.carpetaRemota}"
         val fechaTxt = if (carpeta.ultimaSincronizacion > 0L) {
             " · ${formatearFecha(carpeta.ultimaSincronizacion)}"
         } else {
@@ -653,10 +655,10 @@ class ActividadPrincipal : Activity() {
         btnEditar.setOnClickListener {
             val entrada = EditText(this).apply {
                 setText(carpeta.carpetaRemota)
-                hint = "Nombre de carpeta en Google Drive"
+                hint = "Nombre de carpeta en el dispositivo receptor"
             }
             AlertDialog.Builder(this)
-                .setTitle("Carpeta destino en Google Drive")
+                .setTitle("Nombre de carpeta destino")
                 .setView(entrada)
                 .setPositiveButton("Guardar") { _, _ ->
                     val nuevoNombre = entrada.text.toString().trim().ifEmpty { carpeta.carpetaRemota }
@@ -676,7 +678,7 @@ class ActividadPrincipal : Activity() {
         btnQuitar.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("Quitar carpeta")
-                .setMessage("¿Dejar de sincronizar «${carpeta.nombreMostrar}»? No borra archivos locales ni en Google Drive.")
+                .setMessage("¿Dejar de sincronizar «${carpeta.nombreMostrar}»? No borra archivos locales ni recibidos.")
                 .setPositiveButton("Quitar") { _, _ ->
                     db.eliminarCarpeta(carpeta.id)
                     if (prefs.monitorCalienteActivo) {
@@ -727,35 +729,199 @@ class ActividadPrincipal : Activity() {
         }
     }
 
-    private fun refrescarNube() {
-        if (prefs.estaConectadoGoogle()) {
-            val correo = prefs.correoCuentaGoogle.ifEmpty { "Cuenta Google conectada" }
-            val nombre = prefs.nombreCuentaGoogle
-            txtEstadoCuenta.text = if (nombre.isNotEmpty() && nombre != correo) {
-                "$nombre ($correo)"
+    private fun refrescarRed() {
+        actualizandoControles = true
+        try {
+            val ip = ProtocoloLan.obtenerIpLocalWifi()
+            val estadoSrv = if (ServidorSyncLan.estaActivo()) {
+                "Activo en $ip:${ServidorSyncLan.puertoActivo}"
             } else {
-                correo
+                "Detenido (IP Wi-Fi: $ip)"
             }
-            val usada = prefs.cuotaUsadaBytes
-            val limite = prefs.cuotaLimiteBytes
-            val sufijoModo = if (prefs.modoAuthGoogle == PreferenciasSeguras.MODO_AUTH_GMAIL_NATIVO) {
-                " · Gmail nativo"
-            } else {
-                ""
+            txtInfoDispositivoLocal.text = "ID: ${prefs.idDispositivoLocal.take(8)} · $estadoSrv"
+            if (!edtNombreDispositivo.hasFocus()) {
+                edtNombreDispositivo.setText(prefs.nombreDispositivoLocal)
             }
-            txtCuotaDrive.text = if (limite > 0L) {
-                "Espacio en Drive: ${formatearTamano(usada)} de ${formatearTamano(limite)}$sufijoModo"
-            } else {
-                "Sesión activa cifrada con Android Keystore$sufijoModo"
-            }
-        } else {
-            txtEstadoCuenta.text = "Sin cuenta vinculada"
-            txtCuotaDrive.text = "Pulsa «Conectar con cuenta Gmail» para vincular tu Google Drive."
+            swReceptorWifi.isChecked = prefs.receptorWifiActivo
+            txtCarpetaRecepcion.text = "Carpeta de recepción: ${prefs.nombreCarpetaRecepcion}"
+        } finally {
+            actualizandoControles = false
         }
 
-        if (!edtClientId.hasFocus()) edtClientId.setText(prefs.clientIdOAuth)
-        if (!edtClientSecret.hasFocus()) edtClientSecret.setText(prefs.clientSecretOAuth)
-        if (!edtCarpetaRaizDrive.hasFocus()) edtCarpetaRaizDrive.setText(prefs.nombreCarpetaRaizDrive)
+        actualizarVistaCodigoVinculacion()
+
+        val confiables = db.listarDispositivosConfianza()
+        val idsConfiables = confiables.map { it.idDispositivo }.toSet()
+
+        // Lista de dispositivos descubiertos (excluyendo los ya vinculados)
+        val descubiertos = GestorVinculacion.listarDescubiertos()
+            .filter { it.idDispositivo !in idsConfiables }
+
+        txtSinDescubiertos.visibility = if (descubiertos.isEmpty()) View.VISIBLE else View.GONE
+        contenedorDescubiertos.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        for (disp in descubiertos) {
+            val item = inflater.inflate(R.layout.item_dispositivo_descubierto, contenedorDescubiertos, false)
+            vincularItemDescubierto(item, disp)
+            contenedorDescubiertos.addView(item)
+        }
+
+        // Lista de dispositivos de confianza
+        txtSinConfianza.visibility = if (confiables.isEmpty()) View.VISIBLE else View.GONE
+        contenedorConfianza.removeAllViews()
+        for (peer in confiables) {
+            val item = inflater.inflate(R.layout.item_dispositivo_confianza, contenedorConfianza, false)
+            vincularItemConfianza(item, peer)
+            contenedorConfianza.addView(item)
+        }
+    }
+
+    private fun actualizarVistaCodigoVinculacion() {
+        val vigente = GestorVinculacion.obtenerCodigoVigente()
+        if (vigente == null) {
+            cajaCodigoVinculacion.visibility = View.GONE
+        } else {
+            cajaCodigoVinculacion.visibility = View.VISIBLE
+            val formateado = "${vigente.first.substring(0, 3)} ${vigente.first.substring(3)}"
+            txtCodigoVinculacion.text = formateado
+            txtExpiraCodigo.text = "Válido durante ${vigente.second} s"
+        }
+    }
+
+    private fun vincularItemDescubierto(vista: View, disp: DispositivoDescubierto) {
+        vista.findViewById<TextView>(R.id.txtNombreDescubierto).text = disp.nombre
+        vista.findViewById<TextView>(R.id.txtDireccionDescubierto).text = "${disp.ip}:${disp.puerto}"
+        vista.findViewById<Button>(R.id.btnVincularDescubierto).setOnClickListener {
+            mostrarDialogoIntroducirCodigo(disp.nombre, disp.ip, disp.puerto)
+        }
+    }
+
+    private fun vincularItemConfianza(vista: View, peer: DispositivoConfianza) {
+        val txtNombre = vista.findViewById<TextView>(R.id.txtNombreConfianza)
+        val txtDetalle = vista.findViewById<TextView>(R.id.txtDetalleConfianza)
+        val swActivo = vista.findViewById<Switch>(R.id.swDispositivoActivo)
+        val btnProbar = vista.findViewById<Button>(R.id.btnProbarDispositivo)
+        val btnRevocar = vista.findViewById<Button>(R.id.btnRevocarDispositivo)
+
+        val enLinea = GestorVinculacion.estaEnLinea(peer.idDispositivo)
+        val etiquetaLinea = if (enLinea) "● En línea" else "○ Sin detectar ahora"
+        txtNombre.text = "${peer.nombre}  $etiquetaLinea"
+
+        val ultimaTxt = if (peer.ultimaConexion > 0L) {
+            " · Última: ${formatearFecha(peer.ultimaConexion)}"
+        } else {
+            ""
+        }
+        txtDetalle.text = "${peer.ultimaIp}:${peer.puerto}$ultimaTxt"
+        swActivo.isChecked = peer.activo
+
+        swActivo.setOnCheckedChangeListener { _, activo ->
+            db.cambiarEstadoDispositivo(peer.id, activo)
+            refrescarCarpetas()
+        }
+
+        btnProbar.setOnClickListener {
+            progresoSync.visibility = View.VISIBLE
+            ejecutor.execute {
+                val msg = try {
+                    ClienteSyncLan.probarConexion(applicationContext, peer)
+                } catch (e: Exception) {
+                    "Sin respuesta de ${peer.nombre}: ${e.message ?: "error"}"
+                }
+                runOnUiThread {
+                    progresoSync.visibility = View.GONE
+                    refrescarTodo()
+                    mostrarAviso(msg)
+                }
+            }
+        }
+
+        btnRevocar.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Revocar confianza")
+                .setMessage("¿Eliminar la relación de confianza con «${peer.nombre}»? Ya no podrá enviar ni recibir archivos hasta volver a vincularlo.")
+                .setPositiveButton("Revocar") { _, _ ->
+                    db.revocarDispositivo(peer.id)
+                    db.registrarEvento("SEGURIDAD", "Confianza revocada con ${peer.nombre}.")
+                    refrescarTodo()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+    }
+
+    private fun mostrarDialogoIntroducirCodigo(nombre: String, ip: String, puerto: Int) {
+        val edtCodigo = EditText(this).apply {
+            hint = "Código de 6 dígitos mostrado en $nombre"
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Vincular con $nombre")
+            .setMessage("Introduce el código temporal de 6 dígitos generado en el otro SyncHide ($ip:$puerto).")
+            .setView(edtCodigo)
+            .setPositiveButton("Establecer confianza") { _, _ ->
+                ejecutarVinculacion(ip, puerto, edtCodigo.text.toString())
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun mostrarDialogoVincularManualIp() {
+        val cont = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 20, 48, 8)
+        }
+        val edtIp = EditText(this).apply {
+            hint = "IP local del otro teléfono (ej. 192.168.1.45)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val edtPuerto = EditText(this).apply {
+            hint = "Puerto (por defecto ${PreferenciasSeguras.PUERTO_DEFECTO_LAN})"
+            setText(PreferenciasSeguras.PUERTO_DEFECTO_LAN.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val edtCodigo = EditText(this).apply {
+            hint = "Código de vinculación (6 dígitos)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        cont.addView(edtIp)
+        cont.addView(edtPuerto)
+        cont.addView(edtCodigo)
+
+        AlertDialog.Builder(this)
+            .setTitle("Vincular por IP manual")
+            .setView(cont)
+            .setPositiveButton("Vincular") { _, _ ->
+                val ip = edtIp.text.toString().trim()
+                val puerto = edtPuerto.text.toString().toIntOrNull() ?: PreferenciasSeguras.PUERTO_DEFECTO_LAN
+                if (ip.isEmpty()) {
+                    mostrarAviso("Introduce una dirección IP local.")
+                    return@setPositiveButton
+                }
+                ejecutarVinculacion(ip, puerto, edtCodigo.text.toString())
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun ejecutarVinculacion(ip: String, puerto: Int, codigo: String) {
+        progresoSync.visibility = View.VISIBLE
+        ejecutor.execute {
+            val msg = try {
+                val peer = ClienteSyncLan.vincularConDispositivo(applicationContext, ip, puerto, codigo)
+                "Relación de confianza establecida con ${peer.nombre}"
+            } catch (e: Exception) {
+                val err = e.message ?: "No se pudo completar la vinculación."
+                db.registrarEvento("ERROR", "Vinculación ($ip): $err")
+                err
+            }
+            runOnUiThread {
+                progresoSync.visibility = View.GONE
+                refrescarTodo()
+                mostrarAviso(msg)
+            }
+        }
     }
 
     private fun refrescarSeguridad() {
@@ -799,125 +965,25 @@ class ActividadPrincipal : Activity() {
         }
     }
 
-    // --- Selector nativo de cuenta Gmail (Play Services Auth) ---
-
-    private fun iniciarSelectorCuentaGmail() {
-        try {
-            val intentSelector = AuthGmailNativo.crearIntentSelectorCuenta(prefs.correoCuentaGoogle)
-            SesionBloqueo.iniciarFlujoExterno()
-            @Suppress("DEPRECATION")
-            startActivityForResult(intentSelector, REQ_ELEGIR_CUENTA_GMAIL)
-        } catch (_: ActivityNotFoundException) {
-            // Si el dispositivo no expone el selector de AccountManager, delegar directo a Play Services
-            iniciarAutorizacionGmail(null)
-        }
-    }
-
-    private fun iniciarAutorizacionGmail(correoCuenta: String?) {
-        correoPendienteGmail = correoCuenta
-        progresoSync.visibility = View.VISIBLE
-        AuthGmailNativo.solicitarAutorizacion(
-            activity = this,
-            correoCuenta = correoCuenta,
-            onTokenListo = { token ->
-                completarConexionGmailNativo(correoCuenta, token)
-            },
-            onRequiereResolucion = { pendingIntent ->
-                progresoSync.visibility = View.GONE
-                try {
-                    SesionBloqueo.iniciarFlujoExterno()
-                    @Suppress("DEPRECATION")
-                    startIntentSenderForResult(
-                        pendingIntent.intentSender,
-                        REQ_AUTORIZAR_GMAIL,
-                        null,
-                        0,
-                        0,
-                        0
-                    )
-                } catch (e: IntentSender.SendIntentException) {
-                    SesionBloqueo.finalizarFlujoExterno()
-                    mostrarAviso("No se pudo abrir la pantalla de permiso de Google: ${e.message ?: "error"}")
-                }
-            },
-            onError = { mensajeError ->
-                progresoSync.visibility = View.GONE
-                db.registrarEvento("ERROR", "Gmail nativo: $mensajeError")
-                refrescarSeguridad()
-                AlertDialog.Builder(this)
-                    .setTitle("No se pudo vincular la cuenta Gmail")
-                    .setMessage(mensajeError)
-                    .setPositiveButton("Entendido", null)
-                    .show()
-            }
-        )
-    }
-
-    private fun completarConexionGmailNativo(correoElegido: String?, accessToken: String) {
-        progresoSync.visibility = View.VISIBLE
-        ejecutor.execute {
-            val resultado = try {
-                val perfil = OAuthGoogle(applicationContext).guardarSesionGmailNativo(correoElegido, accessToken)
-                val etiqueta = perfil.correo.ifEmpty { correoElegido.orEmpty().ifEmpty { "Gmail" } }
-                db.registrarEvento("GOOGLE", "Cuenta Gmail vinculada: $etiqueta")
-                MotorSincronizacion.notificarCambiosUi(applicationContext)
-                "Cuenta vinculada: $etiqueta"
-            } catch (e: Exception) {
-                val err = e.message ?: "Error al verificar la cuenta Gmail."
-                db.registrarEvento("ERROR", err)
-                err
-            }
-            runOnUiThread {
-                progresoSync.visibility = View.GONE
-                refrescarTodo()
-                mostrarAviso(resultado)
-            }
-        }
-    }
-
     // --- Selector SAF de carpetas ---
 
-    private fun abrirSelectorCarpeta() {
+    private fun abrirSelectorCarpeta(codigoPeticion: Int, escritura: Boolean) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or
+            (if (escritura) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-            )
+            addFlags(flags)
         }
         SesionBloqueo.iniciarFlujoExterno()
         @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQ_SELECCIONAR_CARPETA)
+        startActivityForResult(intent, codigoPeticion)
     }
 
     @Deprecated("Se usa el flujo estándar de Activity sin dependencias externas")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
-            REQ_ELEGIR_CUENTA_GMAIL -> {
-                SesionBloqueo.finalizarFlujoExterno()
-                if (resultCode != RESULT_OK) return
-                val correo = data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-                if (!correo.isNullOrBlank()) {
-                    iniciarAutorizacionGmail(correo)
-                }
-            }
-            REQ_AUTORIZAR_GMAIL -> {
-                SesionBloqueo.finalizarFlujoExterno()
-                if (resultCode != RESULT_OK) {
-                    mostrarAviso("Permiso de Google Drive cancelado.")
-                    return
-                }
-                try {
-                    val token = AuthGmailNativo.extraerTokenDesdeResultado(this, data)
-                    completarConexionGmailNativo(correoPendienteGmail, token)
-                } catch (e: Exception) {
-                    val err = e.message ?: "No se pudo completar la autorización de Gmail."
-                    db.registrarEvento("ERROR", err)
-                    refrescarSeguridad()
-                    mostrarAviso(err)
-                }
-            }
             REQ_SELECCIONAR_CARPETA -> {
                 SesionBloqueo.finalizarFlujoExterno()
                 if (resultCode != RESULT_OK) return
@@ -942,13 +1008,31 @@ class ActividadPrincipal : Activity() {
                         activa = true
                     )
                 )
-                db.registrarEvento("CARPETA", "Carpeta añadida: $nombre → Drive/$remota")
+                db.registrarEvento("CARPETA", "Carpeta añadida: $nombre → /$remota")
                 if (prefs.monitorCalienteActivo) {
                     ServicioMonitor.iniciarORecargar(this)
                 }
                 WidgetAcceso.actualizarTodos(this)
                 refrescarCarpetas()
                 mostrarAviso("Carpeta añadida: $nombre")
+            }
+            REQ_CARPETA_RECEPCION -> {
+                SesionBloqueo.finalizarFlujoExterno()
+                if (resultCode != RESULT_OK) return
+                val treeUri: Uri = data?.data ?: return
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (_: SecurityException) {
+                }
+                val nombre = ExploradorSaf.obtenerNombreCarpeta(this, treeUri)
+                prefs.uriCarpetaRecepcion = treeUri.toString()
+                prefs.nombreCarpetaRecepcion = nombre
+                db.registrarEvento("RED", "Carpeta de recepción configurada: $nombre")
+                refrescarRed()
+                mostrarAviso("Carpeta de recepción: $nombre")
             }
         }
     }
@@ -972,7 +1056,6 @@ class ActividadPrincipal : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_NOTIFICACIONES) {
-            // El servicio puede arrancar aunque el usuario decida ocultar notificaciones, pero informamos.
             iniciarServicioMonitorConfirmado()
         }
     }
@@ -987,7 +1070,7 @@ class ActividadPrincipal : Activity() {
 
     // --- Sincronización en hilo de fondo ---
 
-    private fun ejecutarSyncEnFondo(tarea: () -> com.ea.synchide.datos.ResultadoSincronizacion) {
+    private fun ejecutarSyncEnFondo(tarea: () -> ResultadoSincronizacion) {
         if (MotorSincronizacion.estaSincronizando()) {
             mostrarAviso("Ya hay una sincronización en curso.")
             return
@@ -1003,57 +1086,6 @@ class ActividadPrincipal : Activity() {
                 mostrarAviso(res.mensaje.ifEmpty { "Sincronización finalizada." })
             }
         }
-    }
-
-    // --- OAuth y token manual ---
-
-    private fun guardarCamposOAuth() {
-        prefs.clientIdOAuth = edtClientId.text.toString()
-        prefs.clientSecretOAuth = edtClientSecret.text.toString()
-        prefs.nombreCarpetaRaizDrive = edtCarpetaRaizDrive.text.toString()
-    }
-
-    private fun mostrarDialogoTokenManual() {
-        val contenedor = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 8)
-        }
-        val edtAccess = EditText(this).apply {
-            hint = "Access Token de Google Drive"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        }
-        val edtRefresh = EditText(this).apply {
-            hint = "Refresh Token (opcional)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        }
-        contenedor.addView(edtAccess)
-        contenedor.addView(edtRefresh)
-
-        AlertDialog.Builder(this)
-            .setTitle("Conectar con token OAuth")
-            .setMessage("Pega un token válido con alcance drive.file o drive.")
-            .setView(contenedor)
-            .setPositiveButton("Conectar") { _, _ ->
-                val access = edtAccess.text.toString()
-                val refresh = edtRefresh.text.toString()
-                progresoSync.visibility = View.VISIBLE
-                ejecutor.execute {
-                    val msg = try {
-                        val info = OAuthGoogle(applicationContext).conectarConTokenManual(access, refresh)
-                        db.registrarEvento("GOOGLE", "Token manual verificado (${info.correo})")
-                        "Conectado: ${info.correo.ifEmpty { "Google Drive" }}"
-                    } catch (e: Exception) {
-                        e.message ?: "Token no válido."
-                    }
-                    runOnUiThread {
-                        progresoSync.visibility = View.GONE
-                        refrescarTodo()
-                        mostrarAviso(msg)
-                    }
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
     }
 
     // --- Diálogos de PIN y ocultación ---
@@ -1174,20 +1206,8 @@ class ActividadPrincipal : Activity() {
             .show()
     }
 
-    // --- Utilidades de formato ---
-
     private fun formatearFecha(ms: Long): String {
         return SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(ms))
-    }
-
-    private fun formatearTamano(bytes: Long): String {
-        val gb = 1024.0 * 1024.0 * 1024.0
-        val mb = 1024.0 * 1024.0
-        return when {
-            bytes >= gb -> String.format(Locale.getDefault(), "%.2f GB", bytes / gb)
-            bytes >= mb -> String.format(Locale.getDefault(), "%.1f MB", bytes / mb)
-            else -> "${bytes / 1024L} KB"
-        }
     }
 
     private fun mostrarAviso(texto: String) {
@@ -1198,12 +1218,11 @@ class ActividadPrincipal : Activity() {
         const val EXTRA_TAB_INICIAL = "tab_inicial"
         const val TAB_CARPETAS = 0
         const val TAB_HORARIO = 1
-        const val TAB_NUBE = 2
+        const val TAB_RED = 2
         const val TAB_SEGURIDAD = 3
 
         private const val REQ_SELECCIONAR_CARPETA = 301
         private const val REQ_NOTIFICACIONES = 302
-        private const val REQ_ELEGIR_CUENTA_GMAIL = 303
-        private const val REQ_AUTORIZAR_GMAIL = 304
+        private const val REQ_CARPETA_RECEPCION = 303
     }
 }

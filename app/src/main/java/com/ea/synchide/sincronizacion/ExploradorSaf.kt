@@ -63,7 +63,7 @@ object ExploradorSaf {
     }
 
     /**
-     * Sugiere un nombre limpio de carpeta destino en Google Drive (último segmento del directorio).
+     * Sugiere un nombre limpio de carpeta destino en el dispositivo receptor (último segmento).
      */
     fun sugerirNombreRemoto(nombreMostrar: String): String {
         val limpio = nombreMostrar.trim('/').substringAfterLast('/').trim()

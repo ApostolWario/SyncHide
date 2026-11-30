@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -45,24 +47,7 @@
             android:noHistory="true"
             android:theme="@style/Tema.Desbloqueo" />
 
-        <!-- Receptor del callback OAuth 2.0 PKCE de Google -->
-        <activity
-            android:name=".nube.ActividadOAuth"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:theme="@style/Tema.Transparente">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:pathPrefix="/oauth2redirect"
-                    android:scheme="com.ea.synchide" />
-            </intent-filter>
-        </activity>
-
-        <!-- Servicio en primer plano para detección en caliente -->
+        <!-- Servicio en primer plano para detección en caliente y receptor Wi-Fi -->
         <service
             android:name=".sincronizacion.ServicioMonitor"
             android:exported="false"

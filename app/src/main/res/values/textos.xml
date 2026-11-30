@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nombre_app">SyncHide</string>
-    <string name="subtitulo_app">Respaldo discreto hacia Google Drive</string>
+    <string name="subtitulo_app">Sincronización local cifrada en red Wi-Fi</string>
     <string name="widget_nombre">Notas rápidas</string>
     <string name="widget_descripcion">Widget discreto con desbloqueo por PIN para abrir SyncHide.</string>
 
@@ -14,9 +14,8 @@
 
     <string name="tab_carpetas">Carpetas</string>
     <string name="tab_horario">Horario</string>
-    <string name="tab_nube">Google</string>
+    <string name="tab_red">Red Wi-Fi</string>
     <string name="tab_seguridad">Oculto</string>
 
-    <string name="ayuda_gmail_nativo">Registro único en Google Cloud (gratis con tu Gmail):\n1. Entra en console.cloud.google.com y habilita «Google Drive API».\n2. En Credenciales → Crear credenciales → ID de cliente OAuth → tipo «Android».\n3. Introduce el paquete com.ea.synchide y la huella SHA-1 mostrada arriba (no hace falta pegar ningún Client ID en la app).</string>
-    <string name="ayuda_oauth">Modo avanzado (OAuth 2.0 en navegador): usa redirección com.ea.synchide:/oauth2redirect o pega un token válido con alcance drive.file.</string>
+    <string name="ayuda_vinculacion_wifi">Cómo vincular dos dispositivos SyncHide:\n1. Conecta ambos teléfonos a la misma red Wi-Fi.\n2. En el dispositivo receptor, pulsa «Generar código de vinculación» (6 dígitos, válido 3 min).\n3. En el otro teléfono, pulsa «Buscar en Wi-Fi», toca «Vincular» e introduce el código de 6 dígitos.\n4. Se intercambia una clave única AES-256 cifrada y queda establecida la relación de confianza.</string>
 </resources>
