@@ -28,6 +28,7 @@ import com.ea.synchide.datos.DireccionSync
 import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.EntradaRemota
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.SesionBloqueo
 import com.ea.synchide.sincronizacion.MotorSincronizacion
 import java.util.concurrent.Executors
@@ -63,7 +64,8 @@ class ActividadExploradorRemoto : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Tema_Servidor)
         super.onCreate(savedInstanceState)
-        if (PreferenciasSeguras(this).bloquearCapturas) {
+        val prefs = PreferenciasSeguras(this)
+        if (prefs.rolLocal != RolLocal.SERVIDOR && prefs.bloquearCapturas) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
 

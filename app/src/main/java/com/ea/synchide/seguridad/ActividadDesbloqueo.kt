@@ -54,7 +54,7 @@ class ActividadDesbloqueo : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         val forzarPin = intent?.getBooleanExtra(EXTRA_FORZAR_PIN, false) == true
-        if (!prefs.tienePinConfigurado() || (!forzarPin && SesionBloqueo.estaDesbloqueada())) {
+        if (esServidor || !prefs.tienePinConfigurado() || (!forzarPin && SesionBloqueo.estaDesbloqueada())) {
             abrirPrincipalYTerminar()
             return
         }

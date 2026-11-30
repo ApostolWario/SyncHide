@@ -195,6 +195,8 @@ class ActividadPrincipal : Activity() {
     private lateinit var txtVersionAppActual: TextView
     private lateinit var txtEstadoActualizacion: TextView
     private lateinit var btnComprobarActualizaciones: Button
+    private lateinit var tarjetaPinSeguridad: LinearLayout
+    private lateinit var tarjetaOcultacionWidget: LinearLayout
     private lateinit var txtEstadoPin: TextView
     private lateinit var btnConfigurarPin: Button
     private lateinit var btnEliminarPin: Button
@@ -345,7 +347,9 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun requiereDesbloqueoPin(): Boolean {
-        return prefs.tienePinConfigurado() && !SesionBloqueo.estaDesbloqueada()
+        return prefs.rolLocal != RolLocal.SERVIDOR &&
+            prefs.tienePinConfigurado() &&
+            !SesionBloqueo.estaDesbloqueada()
     }
 
     private fun lanzarPantallaDesbloqueo() {
@@ -365,7 +369,7 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun aplicarFlagSegura() {
-        if (prefs.bloquearCapturas) {
+        if (prefs.rolLocal != RolLocal.SERVIDOR && prefs.bloquearCapturas) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -492,6 +496,8 @@ class ActividadPrincipal : Activity() {
         txtVersionAppActual = findViewById(R.id.txtVersionAppActual)
         txtEstadoActualizacion = findViewById(R.id.txtEstadoActualizacion)
         btnComprobarActualizaciones = findViewById(R.id.btnComprobarActualizaciones)
+        tarjetaPinSeguridad = findViewById(R.id.tarjetaPinSeguridad)
+        tarjetaOcultacionWidget = findViewById(R.id.tarjetaOcultacionWidget)
         txtEstadoPin = findViewById(R.id.txtEstadoPin)
         btnConfigurarPin = findViewById(R.id.btnConfigurarPin)
         btnEliminarPin = findViewById(R.id.btnEliminarPin)
@@ -848,6 +854,7 @@ class ActividadPrincipal : Activity() {
         tabClientesServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
         tabRed.visibility = if (esServidor) View.GONE else View.VISIBLE
         tabSeguridad.visibility = View.VISIBLE
+        tabSeguridad.setText(if (esServidor) R.string.tab_ajustes else R.string.tab_seguridad)
 
         // Panel Red Wi-Fi: controles exclusivos del rol elegido
         tarjetaHeroServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
@@ -856,13 +863,19 @@ class ActividadPrincipal : Activity() {
         txtTituloConfianza.text = if (esServidor) "Clientes vinculados" else "Servidores vinculados"
         txtAyudaVinculacion.setText(if (esServidor) R.string.ayuda_rol_servidor else R.string.ayuda_rol_cliente)
 
-        // Panel Seguridad / Oculto
+        // Panel Ajustes / Oculto (el modo oculto: PIN, widget, icono y bloqueo de capturas es exclusivo del Cliente)
+        tarjetaPinSeguridad.visibility = if (esServidor) View.GONE else View.VISIBLE
+        tarjetaOcultacionWidget.visibility = if (esServidor) View.GONE else View.VISIBLE
+        if (esServidor && GestorVisibilidad.estaIconoOculto(this)) {
+            GestorVisibilidad.establecerIconoOculto(this, false)
+        }
         txtRolActualDispositivo.text = if (esServidor) {
             "Modo Servidor (recibe archivos y explora clientes)"
         } else {
             "Modo Cliente (selecciona carpetas y envía al servidor)"
         }
 
+        aplicarFlagSegura()
         aplicarTemaSegunRol(esServidor)
     }
 
@@ -969,7 +982,8 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun refrescarTodo() {
-        btnBloquearAhora.visibility = if (prefs.tienePinConfigurado()) View.VISIBLE else View.GONE
+        val mostrarBloqueo = prefs.rolLocal != RolLocal.SERVIDOR && prefs.tienePinConfigurado()
+        btnBloquearAhora.visibility = if (mostrarBloqueo) View.VISIBLE else View.GONE
         refrescarCarpetas()
         refrescarHorario()
         refrescarRed()

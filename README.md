@@ -3,7 +3,7 @@
 Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre dispositivos **SyncHide**, sin servidores externos ni cuentas en la nube, con roles visuales diferenciados (**Cliente** en violeta y **Servidor** en verde esmeralda), caché local de streaming, ocultación de icono en el launcher y acceso protegido mediante **widget discreto + PIN**.
 
 - **Paquete:** `com.ea.synchide`
-- **Versión actual:** `0.0.15-alpha` (`versionCode 15`)
+- **Versión actual:** `0.0.16-alpha` (`versionCode 16`)
 - **Compatibilidad:** Android 7.0+ (`minSdk 24`, `compileSdk 36`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android sin AndroidX ni Compose; usa únicamente `com.google.zxing:core:3.5.3` Java puro para códigos QR y no requiere notificaciones fijas en primer plano)
 
 ## Características principales
@@ -34,14 +34,13 @@ Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre disp
 - **Visor multimedia con gestos (`ActividadVisorRemoto`)**: fotos a pantalla completa y **vídeos en streaming progresivo** (`HTTP 206 Partial Content` vía proxy local `127.0.0.1`), navegación deslizando a izquierda/derecha (`‹` / `›`) y acciones remotas de **descarga cifrada**, **renombrado** y **eliminación**.
 - **Caché privada de streaming en el Servidor (`CacheStreamServidor`)**: guarda en disco privado (`cacheDir/stream_cache`, fuera de la galería, cuota LRU de 512 MB) cada foto, rango de vídeo y miniatura visualizados para acelerar repeticiones y *seek*, junto con indicador de espacio ocupado y botón **«Vaciar caché»** en el Modo Servidor.
 
-### 5. Ocultación, PIN, Widget discreto y actualizaciones
-- **PIN de desbloqueo** (4 a 8 dígitos) con hash salado `PBKDF2WithHmacSHA256`, `FLAG_SECURE` opcional y bloqueo temporal tras 5 intentos fallidos.
-- **Ocultación del icono en el launcher** (`ActividadLanzador`) combinada con **widget discreto** en pantalla de inicio (3 estilos: *Notas rápidas*, *Minimalista* y *Estado de respaldo*).
-- **Comprobador de actualizaciones**: botón **«Comprobar actualizaciones»** en la pestaña **Oculto** (ambos roles) que consulta las releases de GitHub de `ApostolWario/SyncHide` y ofrece descarga directa del nuevo APK.
+### 5. Modo Oculto (exclusivo Cliente), Ajustes y actualizaciones
+- **Modo Oculto exclusivo del Modo Cliente**: **PIN de desbloqueo** (4 a 8 dígitos con hash salado `PBKDF2WithHmacSHA256` y bloqueo temporal tras 5 intentos fallidos), bloqueo de capturas (`FLAG_SECURE`), **ocultación del icono en el launcher** (`ActividadLanzador`) y **widget discreto** en pantalla de inicio (3 estilos: *Notas rápidas*, *Minimalista* y *Estado de respaldo*). En **Modo Servidor**, la pestaña pasa a llamarse **Ajustes** y restaura automáticamente el icono si estaba oculto.
+- **Comprobador de actualizaciones**: botón **«Comprobar actualizaciones»** en la pestaña **Oculto** (Cliente) / **Ajustes** (Servidor) que consulta las releases de GitHub de `ApostolWario/SyncHide` y ofrece descarga directa del nuevo APK.
 
 ## Uso rápido entre dos teléfonos
 
-1. Descarga e instala `SyncHide-v0.0.15-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
+1. Descarga e instala `SyncHide-v0.0.16-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
 2. Al abrir la app, elige **Modo Servidor** (verde) en el teléfono receptor y **Modo Cliente** (violeta) en el teléfono que compartirá sus carpetas.
 3. Concede **«Acceso a todos los archivos»** y **«Batería sin restricciones»** en ambos teléfonos para acceder a todo el almacenamiento y evitar cortes en segundo plano.
 4. En el **Servidor**, pulsa **«Generar código y QR de vinculación»**; en el **Cliente**, entra en **Red Wi-Fi** y pulsa **«Escanear QR del Servidor»** para vincular al instante (o usa **«Buscar en Wi-Fi»** / **«Por IP manual»** con el código de 6 dígitos).

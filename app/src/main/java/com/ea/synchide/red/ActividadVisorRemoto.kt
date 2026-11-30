@@ -24,6 +24,7 @@ import com.ea.synchide.R
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.SesionBloqueo
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -79,7 +80,8 @@ class ActividadVisorRemoto : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (PreferenciasSeguras(this).bloquearCapturas) {
+        val prefs = PreferenciasSeguras(this)
+        if (prefs.rolLocal != RolLocal.SERVIDOR && prefs.bloquearCapturas) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
 

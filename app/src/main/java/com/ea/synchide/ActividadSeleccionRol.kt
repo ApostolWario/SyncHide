@@ -13,6 +13,7 @@ import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.SesionBloqueo
 import com.ea.synchide.red.GestorVinculacion
+import com.ea.synchide.seguridad.GestorVisibilidad
 
 /**
  * Pantalla de selección inicial de rol (Cliente o Servidor).
@@ -23,7 +24,7 @@ class ActividadSeleccionRol : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = PreferenciasSeguras(this)
-        if (prefs.bloquearCapturas) {
+        if (prefs.rolLocal != RolLocal.SERVIDOR && prefs.bloquearCapturas) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
 
@@ -78,6 +79,12 @@ class ActividadSeleccionRol : Activity() {
         prefs.receptorWifiActivo = true
         if (rol == RolLocal.CLIENTE) {
             GestorVinculacion.cancelarCodigoTemporal()
+        } else if (rol == RolLocal.SERVIDOR && GestorVisibilidad.estaIconoOculto(this)) {
+            GestorVisibilidad.establecerIconoOculto(this, false)
+            BaseDatosSync.obtener(this).registrarEvento(
+                "OCULTO",
+                "Icono del launcher restaurado (el modo oculto es exclusivo del Modo Cliente)."
+            )
         }
         BaseDatosSync.obtener(this).registrarEvento("ROL", "Dispositivo configurado en modo ${rol.etiqueta}.")
 
