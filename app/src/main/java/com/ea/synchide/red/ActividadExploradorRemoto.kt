@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.ProgressBar
@@ -92,6 +93,16 @@ class ActividadExploradorRemoto : Activity() {
         }
     }
 
+    @Deprecated("Resultado estándar de Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VISOR && resultCode == RESULT_OK) {
+            cacheMiniaturas.evictAll()
+            cargarDirectorio(rutaActual)
+        }
+    }
+
     override fun onDestroy() {
         ejecutorAcciones.shutdownNow()
         ejecutorMiniaturas.shutdownNow()
@@ -135,35 +146,203 @@ class ActividadExploradorRemoto : Activity() {
             if (entrada.esDirectorio) {
                 cargarDirectorio(entrada.rutaRelativa)
             } else if (entrada.esMultimedia) {
-                val i = Intent(this, ActividadVisorRemoto::class.java).apply {
-                    putExtra(ActividadVisorRemoto.EXTRA_ID_CLIENTE, cliente.idDispositivo)
-                    putExtra(ActividadVisorRemoto.EXTRA_RUTA_RELATIVA, entrada.rutaRelativa)
-                    putExtra(ActividadVisorRemoto.EXTRA_NOMBRE, entrada.nombre)
-                    putExtra(ActividadVisorRemoto.EXTRA_MIME, entrada.mimeType)
-                }
-                startActivity(i)
+                abrirEnVisor(entrada)
             } else {
-                Toast.makeText(
-                    this,
-                    "${entrada.nombre} (${formatearTamano(entrada.tamano)})",
-                    Toast.LENGTH_SHORT
-                ).show()
+                mostrarMenuArchivo(entrada)
             }
         }
 
         grid.setOnItemLongClickListener { _, _, position, _ ->
             val entrada = entradasActuales.getOrNull(position) ?: return@setOnItemLongClickListener false
             if (entrada.esDirectorio) {
-                if (entrada.estaSincronizada) {
-                    confirmarQuitarCarpetaRemota(entrada.rutaRelativa)
-                } else {
-                    mostrarDialogoAnadirCarpetaRemota(entrada.rutaRelativa)
-                }
-                true
+                mostrarMenuCarpeta(entrada)
             } else {
-                false
+                mostrarMenuArchivo(entrada)
+            }
+            true
+        }
+    }
+
+    private fun abrirEnVisor(entrada: EntradaRemota) {
+        val multimedia = entradasActuales.filter { !it.esDirectorio && it.esMultimedia }
+        val listaGaleria = multimedia.map {
+            ItemMediaRemoto(
+                rutaRelativa = it.rutaRelativa,
+                nombre = it.nombre,
+                mimeType = it.mimeType
+            )
+        }
+        val indiceInicial = listaGaleria.indexOfFirst { it.rutaRelativa == entrada.rutaRelativa }.coerceAtLeast(0)
+        val sesionId = ActividadVisorRemoto.prepararListaGaleria(listaGaleria)
+
+        val i = Intent(this, ActividadVisorRemoto::class.java).apply {
+            putExtra(ActividadVisorRemoto.EXTRA_ID_CLIENTE, cliente.idDispositivo)
+            putExtra(ActividadVisorRemoto.EXTRA_RUTA_RELATIVA, entrada.rutaRelativa)
+            putExtra(ActividadVisorRemoto.EXTRA_NOMBRE, entrada.nombre)
+            putExtra(ActividadVisorRemoto.EXTRA_MIME, entrada.mimeType)
+            putExtra(ActividadVisorRemoto.EXTRA_SESION_GALERIA, sesionId)
+            putExtra(ActividadVisorRemoto.EXTRA_INDICE_INICIAL, indiceInicial)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_VISOR)
+    }
+
+    private fun mostrarMenuArchivo(entrada: EntradaRemota) {
+        val opciones = mutableListOf<String>()
+        if (entrada.esMultimedia) {
+            opciones.add("Ver / Reproducir")
+        }
+        opciones.add("Descargar a este dispositivo")
+        opciones.add("Renombrar en ${cliente.nombre}")
+        opciones.add("Eliminar en ${cliente.nombre}")
+
+        AlertDialog.Builder(this)
+            .setTitle("${entrada.nombre} (${formatearTamano(entrada.tamano)})")
+            .setItems(opciones.toTypedArray()) { _, which ->
+                when (opciones[which]) {
+                    "Ver / Reproducir" -> abrirEnVisor(entrada)
+                    "Descargar a este dispositivo" -> descargarEntrada(entrada)
+                    "Renombrar en ${cliente.nombre}" -> mostrarDialogoRenombrar(entrada)
+                    "Eliminar en ${cliente.nombre}" -> confirmarEliminarEntrada(entrada)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun mostrarMenuCarpeta(entrada: EntradaRemota) {
+        val etiquetaSync = if (entrada.estaSincronizada) {
+            "Quitar de sincronización"
+        } else {
+            "Sincronizar esta carpeta"
+        }
+        val opciones = arrayOf(
+            "Abrir carpeta",
+            etiquetaSync,
+            "Renombrar carpeta en ${cliente.nombre}",
+            "Eliminar carpeta en ${cliente.nombre}"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("/${entrada.rutaRelativa}")
+            .setItems(opciones) { _, which ->
+                when (which) {
+                    0 -> cargarDirectorio(entrada.rutaRelativa)
+                    1 -> {
+                        if (entrada.estaSincronizada) {
+                            confirmarQuitarCarpetaRemota(entrada.rutaRelativa)
+                        } else {
+                            mostrarDialogoAnadirCarpetaRemota(entrada.rutaRelativa)
+                        }
+                    }
+                    2 -> mostrarDialogoRenombrar(entrada)
+                    3 -> confirmarEliminarEntrada(entrada)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun descargarEntrada(entrada: EntradaRemota) {
+        progreso.visibility = View.VISIBLE
+        Toast.makeText(this, "Descargando ${entrada.nombre}…", Toast.LENGTH_SHORT).show()
+        ejecutorAcciones.execute {
+            val resultado = try {
+                val res = ClienteSyncLan.descargarArchivoRemoto(applicationContext, cliente, entrada.rutaRelativa)
+                "Descargado (${formatearTamano(res.bytes)}):\n${res.ubicacion}"
+            } catch (e: Exception) {
+                e.message ?: "No se pudo descargar el archivo."
+            }
+            runOnUiThread {
+                progreso.visibility = View.GONE
+                Toast.makeText(this, resultado, Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun mostrarDialogoRenombrar(entrada: EntradaRemota) {
+        val campo = EditText(this).apply {
+            setText(entrada.nombre)
+            isSingleLine = true
+            hint = "Nuevo nombre"
+            val punto = if (!entrada.esDirectorio) entrada.nombre.lastIndexOf('.') else -1
+            if (punto > 0) {
+                setSelection(0, punto)
+            } else {
+                setSelection(entrada.nombre.length)
+            }
+        }
+
+        val paddingPx = (20 * resources.displayMetrics.density).toInt()
+        val contenedor = android.widget.FrameLayout(this).apply {
+            setPadding(paddingPx, paddingPx / 2, paddingPx, 0)
+            addView(campo)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(if (entrada.esDirectorio) "Renombrar carpeta" else "Renombrar archivo")
+            .setView(contenedor)
+            .setPositiveButton("Renombrar") { _, _ ->
+                val nuevoNombre = campo.text.toString().trim()
+                if (nuevoNombre.isEmpty() || nuevoNombre == entrada.nombre) return@setPositiveButton
+                progreso.visibility = View.VISIBLE
+                ejecutorAcciones.execute {
+                    val (exito, msg) = try {
+                        val res = ClienteSyncLan.renombrarArchivoRemoto(
+                            applicationContext,
+                            cliente,
+                            entrada.rutaRelativa,
+                            nuevoNombre
+                        )
+                        true to "Renombrado a «${res.nuevoNombre}»."
+                    } catch (e: Exception) {
+                        false to (e.message ?: "No se pudo renombrar.")
+                    }
+                    runOnUiThread {
+                        progreso.visibility = View.GONE
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        if (exito) {
+                            cacheMiniaturas.remove("${entrada.rutaRelativa}|${entrada.ultimaModificacion}")
+                            cargarDirectorio(rutaActual)
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmarEliminarEntrada(entrada: EntradaRemota) {
+        val mensaje = if (entrada.esDirectorio) {
+            "¿Eliminar la carpeta «${entrada.nombre}» y TODO su contenido en ${cliente.nombre}?\n\nEsta acción no se puede deshacer."
+        } else {
+            "¿Eliminar «${entrada.nombre}» (${formatearTamano(entrada.tamano)}) de forma permanente en ${cliente.nombre}?"
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(if (entrada.esDirectorio) "Eliminar carpeta remota" else "Eliminar archivo remoto")
+            .setMessage(mensaje)
+            .setPositiveButton("Eliminar") { _, _ ->
+                progreso.visibility = View.VISIBLE
+                ejecutorAcciones.execute {
+                    val (exito, msg) = try {
+                        ClienteSyncLan.eliminarArchivoRemoto(applicationContext, cliente, entrada.rutaRelativa)
+                        true to "Eliminado «${entrada.nombre}» de ${cliente.nombre}."
+                    } catch (e: Exception) {
+                        false to (e.message ?: "No se pudo eliminar.")
+                    }
+                    runOnUiThread {
+                        progreso.visibility = View.GONE
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        if (exito) {
+                            cacheMiniaturas.remove("${entrada.rutaRelativa}|${entrada.ultimaModificacion}")
+                            cargarDirectorio(rutaActual)
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun subirNivel() {
@@ -477,5 +656,6 @@ class ActividadExploradorRemoto : Activity() {
 
     companion object {
         const val EXTRA_ID_CLIENTE = "id_cliente"
+        private const val REQ_VISOR = 4102
     }
 }

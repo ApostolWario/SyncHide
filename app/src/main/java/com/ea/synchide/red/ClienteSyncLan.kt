@@ -8,6 +8,7 @@ import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.EntradaRemota
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.RolRemoto
+import com.ea.synchide.sincronizacion.MotorSincronizacion
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -32,6 +33,17 @@ data class RespuestaDirectorioRemoto(
     val rutaActual: String,
     val estaSincronizadaActual: Boolean,
     val entradas: List<EntradaRemota>
+)
+
+data class ResultadoRenombradoRemoto(
+    val nuevaRuta: String,
+    val nuevoNombre: String,
+    val mimeType: String
+)
+
+data class ResultadoDescargaRemota(
+    val bytes: Long,
+    val ubicacion: String
 )
 
 /**
@@ -376,6 +388,74 @@ object ClienteSyncLan {
         if (resp.optString("estado") != "OK") {
             throw IllegalStateException(resp.optString("mensaje", "No se pudo cambiar la dirección de sincronización."))
         }
+    }
+
+    fun eliminarArchivoRemoto(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String
+    ) {
+        val resp = ejecutarSolicitudJson(context, cliente, "DELETE_FILE", rutaRelativa) {
+            put("rutaRelativa", rutaRelativa)
+        }
+        if (resp.optString("estado") != "OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo eliminar el archivo remoto."))
+        }
+    }
+
+    fun renombrarArchivoRemoto(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String,
+        nuevoNombre: String
+    ): ResultadoRenombradoRemoto {
+        val limpio = nuevoNombre.trim()
+        require(limpio.isNotEmpty()) { "El nuevo nombre no puede estar vacío." }
+        val resp = ejecutarSolicitudJson(context, cliente, "RENAME_FILE", "$rutaRelativa|$limpio") {
+            put("rutaRelativa", rutaRelativa)
+            put("nuevoNombre", limpio)
+        }
+        if (resp.optString("estado") != "RENAME_OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo renombrar el elemento remoto."))
+        }
+        return ResultadoRenombradoRemoto(
+            nuevaRuta = resp.optString("nuevaRuta", rutaRelativa),
+            nuevoNombre = resp.optString("nuevoNombre", limpio),
+            mimeType = resp.optString("mimeType", "application/octet-stream")
+        )
+    }
+
+    /**
+     * Descarga cifradamente un archivo completo desde el Cliente y lo guarda en la carpeta de recepción
+     * del Servidor (`<Recepción>/<NombreCliente>/Descargas/<nombre>`).
+     */
+    fun descargarArchivoRemoto(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String
+    ): ResultadoDescargaRemota {
+        val info = obtenerInfoArchivoRemoto(context, cliente, rutaRelativa)
+        val (bytes, ubicacion) = ServidorSyncLan.guardarArchivoDescargado(
+            context = context,
+            nombreCliente = cliente.nombre,
+            nombreArchivo = info.nombre,
+            mimeType = info.mimeType,
+            ultimaModificacion = info.ultimaModificacion
+        ) { destino ->
+            descargarRangoAFlujo(
+                context = context,
+                cliente = cliente,
+                rutaRelativa = rutaRelativa,
+                offset = 0L,
+                longitud = info.tamano,
+                destino = destino
+            )
+        }
+        val db = BaseDatosSync.obtener(context)
+        db.marcarUltimaConexionDispositivo(cliente.idDispositivo)
+        db.registrarEvento("DESCARGA", "${cliente.nombre} → ${info.nombre} (${bytes / 1024L} KB)")
+        MotorSincronizacion.notificarCambiosUi(context)
+        return ResultadoDescargaRemota(bytes = bytes, ubicacion = ubicacion)
     }
 
     fun obtenerMiniaturaRemota(

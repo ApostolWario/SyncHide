@@ -185,6 +185,8 @@ object ServidorSyncLan {
                         "GET_THUMBNAIL" -> atenderMiniatura(context, cabecera, salida)
                         "GET_FILE_INFO" -> atenderInfoArchivo(context, cabecera, salida)
                         "GET_FILE_RANGE" -> atenderRangoArchivo(context, cabecera, salida)
+                        "DELETE_FILE" -> atenderEliminarArchivo(context, cabecera, salida)
+                        "RENAME_FILE" -> atenderRenombrarArchivo(context, cabecera, salida)
                         else -> responderError(salida, "Acción no reconocida.")
                     }
                 } catch (e: Exception) {
@@ -682,6 +684,176 @@ object ServidorSyncLan {
         ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "OK"))
     }
 
+    private fun atenderEliminarArchivo(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        if (autenticarServidorRemoto(context, cabecera, "DELETE_FILE", rutaRelativa) == null) {
+            responderError(salida, "Solo el Servidor vinculado puede eliminar archivos en este cliente.")
+            return
+        }
+        if (!GestorPermisosAlmacenamiento.tienePermisoCompleto(context)) {
+            responderError(salida, "El cliente no tiene permiso de acceso completo al almacenamiento.")
+            return
+        }
+        if (rutaRelativa.isEmpty()) {
+            responderError(salida, "No se puede eliminar la raíz del almacenamiento.")
+            return
+        }
+
+        val objetivo = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!objetivo.exists()) {
+            responderError(salida, "El archivo o carpeta no existe en el cliente.")
+            return
+        }
+
+        val eraDir = objetivo.isDirectory
+        val borrado = if (eraDir) objetivo.deleteRecursively() else objetivo.delete()
+        if (!borrado) {
+            responderError(salida, "No se pudo eliminar «${objetivo.name}» en el cliente.")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        if (eraDir) {
+            val objetivoLower = rutaRelativa.lowercase()
+            val prefijo = "$objetivoLower/"
+            var huboCambiosCarpetas = false
+            for (c in db.listarCarpetas()) {
+                val r = ExploradorSaf.extraerRutaRelativaSiExiste(c.uriArbol)?.lowercase() ?: continue
+                if (r == objetivoLower || r.startsWith(prefijo)) {
+                    db.eliminarCarpeta(c.id)
+                    huboCambiosCarpetas = true
+                }
+            }
+            if (huboCambiosCarpetas && PreferenciasSeguras(context).monitorCalienteActivo) {
+                ServicioMonitor.iniciarORecargar(context)
+            }
+        }
+
+        db.registrarEvento("SERVIDOR", "Eliminado remotamente: /$rutaRelativa")
+        MotorSincronizacion.notificarCambiosUi(context)
+        ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "OK"))
+    }
+
+    private fun atenderRenombrarArchivo(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        val nuevoNombreRaw = cabecera.optString("nuevoNombre", "").trim()
+        if (autenticarServidorRemoto(context, cabecera, "RENAME_FILE", "$rutaRelativa|$nuevoNombreRaw") == null) {
+            responderError(salida, "Solo el Servidor vinculado puede renombrar archivos en este cliente.")
+            return
+        }
+        if (!GestorPermisosAlmacenamiento.tienePermisoCompleto(context)) {
+            responderError(salida, "El cliente no tiene permiso de acceso completo al almacenamiento.")
+            return
+        }
+        if (rutaRelativa.isEmpty()) {
+            responderError(salida, "No se puede renombrar la raíz del almacenamiento.")
+            return
+        }
+        if (nuevoNombreRaw.isEmpty() ||
+            nuevoNombreRaw == "." ||
+            nuevoNombreRaw == ".." ||
+            nuevoNombreRaw.contains('/') ||
+            nuevoNombreRaw.contains('\\') ||
+            nuevoNombreRaw.contains('\u0000')
+        ) {
+            responderError(salida, "El nuevo nombre no es válido.")
+            return
+        }
+
+        val nuevoNombre = ProtocoloLan.sanitizarSegmento(nuevoNombreRaw)
+        val origen = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!origen.exists()) {
+            responderError(salida, "El archivo o carpeta no existe en el cliente.")
+            return
+        }
+        val padre = origen.parentFile ?: run {
+            responderError(salida, "Directorio padre inválido.")
+            return
+        }
+
+        val esDir = origen.isDirectory
+        val nuevaRuta = if (rutaRelativa.contains('/')) {
+            "${rutaRelativa.substringBeforeLast('/')}/$nuevoNombre"
+        } else {
+            nuevoNombre
+        }
+
+        if (origen.name == nuevoNombre) {
+            ProtocoloLan.escribirJson(
+                salida,
+                JSONObject().apply {
+                    put("estado", "RENAME_OK")
+                    put("nuevaRuta", nuevaRuta)
+                    put("nuevoNombre", nuevoNombre)
+                    put("mimeType", if (esDir) "inode/directory" else ExploradorSaf.deducirMimeType(nuevoNombre))
+                }
+            )
+            return
+        }
+
+        val destino = File(padre, nuevoNombre)
+        if (destino.exists() && !origen.absolutePath.equals(destino.absolutePath, ignoreCase = true)) {
+            responderError(salida, "Ya existe un elemento llamado «$nuevoNombre» en esa carpeta.")
+            return
+        }
+
+        if (!origen.renameTo(destino)) {
+            responderError(salida, "No se pudo renombrar «${origen.name}» a «$nuevoNombre».")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        if (esDir) {
+            val origenLower = rutaRelativa.lowercase()
+            val prefijo = "$origenLower/"
+            var huboCambiosCarpetas = false
+            for (c in db.listarCarpetas()) {
+                val rActual = ExploradorSaf.extraerRutaRelativaSiExiste(c.uriArbol) ?: continue
+                val rLower = rActual.lowercase()
+                val rutaActualizada = when {
+                    rLower == origenLower -> nuevaRuta
+                    rLower.startsWith(prefijo) -> "$nuevaRuta/${rActual.substring(rutaRelativa.length + 1)}"
+                    else -> null
+                }
+                if (rutaActualizada != null) {
+                    db.eliminarCarpeta(c.id)
+                    db.insertarOActualizarCarpeta(
+                        c.copy(
+                            id = 0L,
+                            uriArbol = ExploradorSaf.crearIdentificadorRutaLocal(rutaActualizada),
+                            nombreMostrar = rutaActualizada
+                        )
+                    )
+                    huboCambiosCarpetas = true
+                }
+            }
+            if (huboCambiosCarpetas && PreferenciasSeguras(context).monitorCalienteActivo) {
+                ServicioMonitor.iniciarORecargar(context)
+            }
+        }
+
+        db.registrarEvento("SERVIDOR", "Renombrado remotamente: /$rutaRelativa → /$nuevaRuta")
+        MotorSincronizacion.notificarCambiosUi(context)
+
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "RENAME_OK")
+                put("nuevaRuta", nuevaRuta)
+                put("nuevoNombre", nuevoNombre)
+                put("mimeType", if (esDir) "inode/directory" else ExploradorSaf.deducirMimeType(nuevoNombre))
+            }
+        )
+    }
+
     // --- Miniaturas y Streaming por rangos (SERVIDOR → CLIENTE) ---
 
     private fun atenderMiniatura(
@@ -910,6 +1082,43 @@ object ServidorSyncLan {
     }
 
     // --- Almacenamiento de archivos recibidos en Servidor ---
+
+    /**
+     * Guarda un archivo descargado manualmente desde un Cliente en la carpeta de recepción del Servidor
+     * bajo `<Recepción>/<NombreCliente>/Descargas/<nombreArchivo>`.
+     */
+    fun guardarArchivoDescargado(
+        context: Context,
+        nombreCliente: String,
+        nombreArchivo: String,
+        mimeType: String,
+        ultimaModificacion: Long,
+        lector: (OutputStream) -> Long
+    ): Pair<Long, String> {
+        val nombreClienteSeguro = ProtocoloLan.sanitizarSegmento(nombreCliente)
+        val nombreSeguro = ProtocoloLan.sanitizarSegmento(nombreArchivo)
+        val prefs = PreferenciasSeguras(context)
+        val uriRecepcion = prefs.uriCarpetaRecepcion
+
+        val bytes = guardarArchivoEnRecepcionServidor(
+            context = context,
+            nombreCliente = nombreClienteSeguro,
+            carpetaDestino = "Descargas",
+            rutaRelativa = nombreSeguro,
+            mimeType = mimeType,
+            ultimaModificacion = ultimaModificacion,
+            lector = lector
+        )
+
+        val ubicacion = if (uriRecepcion.isNotBlank()) {
+            val base = prefs.nombreCarpetaRecepcion.ifBlank { "Carpeta de recepción" }
+            "$base/$nombreClienteSeguro/Descargas/$nombreSeguro"
+        } else {
+            val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+            File(File(File(raiz, nombreClienteSeguro), "Descargas"), nombreSeguro).absolutePath
+        }
+        return bytes to ubicacion
+    }
 
     private fun guardarArchivoEnRecepcionServidor(
         context: Context,
