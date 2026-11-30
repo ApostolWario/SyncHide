@@ -11,8 +11,8 @@ android {
         applicationId = "com.ea.synchide"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1-alpha"
+        versionCode = 2
+        versionName = "0.0.2-alpha"
     }
 
     buildTypes {
@@ -31,7 +31,6 @@ android {
     }
 }
 
-// Sin dependencias a propósito: solo el marco de Android, así el primer APK compila
-// sin bajar bibliotecas. Cuando quieras AndroidX o Compose, se añaden aquí.
 dependencies {
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 }

@@ -1,13 +1,18 @@
 package com.ea.synchide
 
 import android.Manifest
+import android.accounts.AccountManager
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -34,6 +39,7 @@ import com.ea.synchide.datos.EstiloWidget
 import com.ea.synchide.datos.ModoProgramacion
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.SesionBloqueo
+import com.ea.synchide.nube.AuthGmailNativo
 import com.ea.synchide.nube.OAuthGoogle
 import com.ea.synchide.seguridad.ActividadDesbloqueo
 import com.ea.synchide.seguridad.GestorVisibilidad
@@ -106,11 +112,19 @@ class ActividadPrincipal : Activity() {
     private lateinit var txtCuotaDrive: TextView
     private lateinit var btnProbarConexion: Button
     private lateinit var btnDesconectarGoogle: Button
+    private lateinit var btnConectarGmailNativo: Button
+    private lateinit var btnGuardarRaizDrive: Button
+    private lateinit var txtSha1App: TextView
+    private lateinit var btnCopiarSha1: Button
+    private lateinit var btnToggleAvanzadoGoogle: TextView
+    private lateinit var panelOAuthAvanzado: LinearLayout
     private lateinit var edtClientId: EditText
     private lateinit var edtClientSecret: EditText
     private lateinit var edtCarpetaRaizDrive: EditText
     private lateinit var btnConectarGoogle: Button
     private lateinit var btnTokenManual: Button
+    private var correoPendienteGmail: String? = null
+    private var huellaSha1Actual: String = ""
 
     // Panel Seguridad
     private lateinit var txtEstadoPin: TextView
@@ -277,11 +291,20 @@ class ActividadPrincipal : Activity() {
         txtCuotaDrive = findViewById(R.id.txtCuotaDrive)
         btnProbarConexion = findViewById(R.id.btnProbarConexion)
         btnDesconectarGoogle = findViewById(R.id.btnDesconectarGoogle)
+        btnConectarGmailNativo = findViewById(R.id.btnConectarGmailNativo)
+        btnGuardarRaizDrive = findViewById(R.id.btnGuardarRaizDrive)
+        txtSha1App = findViewById(R.id.txtSha1App)
+        btnCopiarSha1 = findViewById(R.id.btnCopiarSha1)
+        btnToggleAvanzadoGoogle = findViewById(R.id.btnToggleAvanzadoGoogle)
+        panelOAuthAvanzado = findViewById(R.id.panelOAuthAvanzado)
         edtClientId = findViewById(R.id.edtClientId)
         edtClientSecret = findViewById(R.id.edtClientSecret)
         edtCarpetaRaizDrive = findViewById(R.id.edtCarpetaRaizDrive)
         btnConectarGoogle = findViewById(R.id.btnConectarGoogle)
         btnTokenManual = findViewById(R.id.btnTokenManual)
+
+        huellaSha1Actual = AuthGmailNativo.obtenerHuellaSha1App(this)
+        txtSha1App.text = "SHA-1: $huellaSha1Actual"
 
         txtEstadoPin = findViewById(R.id.txtEstadoPin)
         btnConfigurarPin = findViewById(R.id.btnConfigurarPin)
@@ -391,6 +414,33 @@ class ActividadPrincipal : Activity() {
         }
 
         // --- Google Drive ---
+        btnConectarGmailNativo.setOnClickListener {
+            guardarCamposOAuth()
+            iniciarSelectorCuentaGmail()
+        }
+
+        btnGuardarRaizDrive.setOnClickListener {
+            prefs.nombreCarpetaRaizDrive = edtCarpetaRaizDrive.text.toString()
+            refrescarCarpetas()
+            mostrarAviso("Carpeta raíz en Drive: /${prefs.nombreCarpetaRaizDrive}")
+        }
+
+        btnCopiarSha1.setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("SHA-1 SyncHide", huellaSha1Actual))
+            mostrarAviso("Huella SHA-1 copiada al portapapeles.")
+        }
+
+        btnToggleAvanzadoGoogle.setOnClickListener {
+            val mostrar = panelOAuthAvanzado.visibility != View.VISIBLE
+            panelOAuthAvanzado.visibility = if (mostrar) View.VISIBLE else View.GONE
+            btnToggleAvanzadoGoogle.text = if (mostrar) {
+                "▾ Opciones avanzadas (Client ID / Token manual)"
+            } else {
+                "▸ Opciones avanzadas (Client ID / Token manual)"
+            }
+        }
+
         btnConectarGoogle.setOnClickListener {
             guardarCamposOAuth()
             try {
@@ -688,14 +738,19 @@ class ActividadPrincipal : Activity() {
             }
             val usada = prefs.cuotaUsadaBytes
             val limite = prefs.cuotaLimiteBytes
-            txtCuotaDrive.text = if (limite > 0L) {
-                "Espacio en Drive: ${formatearTamano(usada)} de ${formatearTamano(limite)}"
+            val sufijoModo = if (prefs.modoAuthGoogle == PreferenciasSeguras.MODO_AUTH_GMAIL_NATIVO) {
+                " · Gmail nativo"
             } else {
-                "Token activo cifrado con Android Keystore"
+                ""
+            }
+            txtCuotaDrive.text = if (limite > 0L) {
+                "Espacio en Drive: ${formatearTamano(usada)} de ${formatearTamano(limite)}$sufijoModo"
+            } else {
+                "Sesión activa cifrada con Android Keystore$sufijoModo"
             }
         } else {
             txtEstadoCuenta.text = "Sin cuenta vinculada"
-            txtCuotaDrive.text = "Configura tu Client ID o pega un token OAuth para comenzar."
+            txtCuotaDrive.text = "Pulsa «Conectar con cuenta Gmail» para vincular tu Google Drive."
         }
 
         if (!edtClientId.hasFocus()) edtClientId.setText(prefs.clientIdOAuth)
@@ -744,6 +799,82 @@ class ActividadPrincipal : Activity() {
         }
     }
 
+    // --- Selector nativo de cuenta Gmail (Play Services Auth) ---
+
+    private fun iniciarSelectorCuentaGmail() {
+        try {
+            val intentSelector = AuthGmailNativo.crearIntentSelectorCuenta(prefs.correoCuentaGoogle)
+            SesionBloqueo.iniciarFlujoExterno()
+            @Suppress("DEPRECATION")
+            startActivityForResult(intentSelector, REQ_ELEGIR_CUENTA_GMAIL)
+        } catch (_: ActivityNotFoundException) {
+            // Si el dispositivo no expone el selector de AccountManager, delegar directo a Play Services
+            iniciarAutorizacionGmail(null)
+        }
+    }
+
+    private fun iniciarAutorizacionGmail(correoCuenta: String?) {
+        correoPendienteGmail = correoCuenta
+        progresoSync.visibility = View.VISIBLE
+        AuthGmailNativo.solicitarAutorizacion(
+            activity = this,
+            correoCuenta = correoCuenta,
+            onTokenListo = { token ->
+                completarConexionGmailNativo(correoCuenta, token)
+            },
+            onRequiereResolucion = { pendingIntent ->
+                progresoSync.visibility = View.GONE
+                try {
+                    SesionBloqueo.iniciarFlujoExterno()
+                    @Suppress("DEPRECATION")
+                    startIntentSenderForResult(
+                        pendingIntent.intentSender,
+                        REQ_AUTORIZAR_GMAIL,
+                        null,
+                        0,
+                        0,
+                        0
+                    )
+                } catch (e: IntentSender.SendIntentException) {
+                    SesionBloqueo.finalizarFlujoExterno()
+                    mostrarAviso("No se pudo abrir la pantalla de permiso de Google: ${e.message ?: "error"}")
+                }
+            },
+            onError = { mensajeError ->
+                progresoSync.visibility = View.GONE
+                db.registrarEvento("ERROR", "Gmail nativo: $mensajeError")
+                refrescarSeguridad()
+                AlertDialog.Builder(this)
+                    .setTitle("No se pudo vincular la cuenta Gmail")
+                    .setMessage(mensajeError)
+                    .setPositiveButton("Entendido", null)
+                    .show()
+            }
+        )
+    }
+
+    private fun completarConexionGmailNativo(correoElegido: String?, accessToken: String) {
+        progresoSync.visibility = View.VISIBLE
+        ejecutor.execute {
+            val resultado = try {
+                val perfil = OAuthGoogle(applicationContext).guardarSesionGmailNativo(correoElegido, accessToken)
+                val etiqueta = perfil.correo.ifEmpty { correoElegido.orEmpty().ifEmpty { "Gmail" } }
+                db.registrarEvento("GOOGLE", "Cuenta Gmail vinculada: $etiqueta")
+                MotorSincronizacion.notificarCambiosUi(applicationContext)
+                "Cuenta vinculada: $etiqueta"
+            } catch (e: Exception) {
+                val err = e.message ?: "Error al verificar la cuenta Gmail."
+                db.registrarEvento("ERROR", err)
+                err
+            }
+            runOnUiThread {
+                progresoSync.visibility = View.GONE
+                refrescarTodo()
+                mostrarAviso(resultado)
+            }
+        }
+    }
+
     // --- Selector SAF de carpetas ---
 
     private fun abrirSelectorCarpeta() {
@@ -762,37 +893,63 @@ class ActividadPrincipal : Activity() {
     @Deprecated("Se usa el flujo estándar de Activity sin dependencias externas")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_SELECCIONAR_CARPETA) {
-            SesionBloqueo.finalizarFlujoExterno()
-            if (resultCode != RESULT_OK) return
-            val treeUri: Uri = data?.data ?: return
-            try {
-                contentResolver.takePersistableUriPermission(
-                    treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
+        when (requestCode) {
+            REQ_ELEGIR_CUENTA_GMAIL -> {
+                SesionBloqueo.finalizarFlujoExterno()
+                if (resultCode != RESULT_OK) return
+                val correo = data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+                if (!correo.isNullOrBlank()) {
+                    iniciarAutorizacionGmail(correo)
+                }
             }
+            REQ_AUTORIZAR_GMAIL -> {
+                SesionBloqueo.finalizarFlujoExterno()
+                if (resultCode != RESULT_OK) {
+                    mostrarAviso("Permiso de Google Drive cancelado.")
+                    return
+                }
+                try {
+                    val token = AuthGmailNativo.extraerTokenDesdeResultado(this, data)
+                    completarConexionGmailNativo(correoPendienteGmail, token)
+                } catch (e: Exception) {
+                    val err = e.message ?: "No se pudo completar la autorización de Gmail."
+                    db.registrarEvento("ERROR", err)
+                    refrescarSeguridad()
+                    mostrarAviso(err)
+                }
+            }
+            REQ_SELECCIONAR_CARPETA -> {
+                SesionBloqueo.finalizarFlujoExterno()
+                if (resultCode != RESULT_OK) return
+                val treeUri: Uri = data?.data ?: return
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: SecurityException) {
+                }
 
-            val nombre = ExploradorSaf.obtenerNombreCarpeta(this, treeUri)
-            val remota = ExploradorSaf.sugerirNombreRemoto(nombre)
-            db.insertarOActualizarCarpeta(
-                CarpetaSincronizacion(
-                    uriArbol = treeUri.toString(),
-                    nombreMostrar = nombre,
-                    carpetaRemota = remota,
-                    incluirSubcarpetas = true,
-                    modoCaliente = true,
-                    activa = true
+                val nombre = ExploradorSaf.obtenerNombreCarpeta(this, treeUri)
+                val remota = ExploradorSaf.sugerirNombreRemoto(nombre)
+                db.insertarOActualizarCarpeta(
+                    CarpetaSincronizacion(
+                        uriArbol = treeUri.toString(),
+                        nombreMostrar = nombre,
+                        carpetaRemota = remota,
+                        incluirSubcarpetas = true,
+                        modoCaliente = true,
+                        activa = true
+                    )
                 )
-            )
-            db.registrarEvento("CARPETA", "Carpeta añadida: $nombre → Drive/$remota")
-            if (prefs.monitorCalienteActivo) {
-                ServicioMonitor.iniciarORecargar(this)
+                db.registrarEvento("CARPETA", "Carpeta añadida: $nombre → Drive/$remota")
+                if (prefs.monitorCalienteActivo) {
+                    ServicioMonitor.iniciarORecargar(this)
+                }
+                WidgetAcceso.actualizarTodos(this)
+                refrescarCarpetas()
+                mostrarAviso("Carpeta añadida: $nombre")
             }
-            WidgetAcceso.actualizarTodos(this)
-            refrescarCarpetas()
-            mostrarAviso("Carpeta añadida: $nombre")
         }
     }
 
@@ -1046,5 +1203,7 @@ class ActividadPrincipal : Activity() {
 
         private const val REQ_SELECCIONAR_CARPETA = 301
         private const val REQ_NOTIFICACIONES = 302
+        private const val REQ_ELEGIR_CUENTA_GMAIL = 303
+        private const val REQ_AUTORIZAR_GMAIL = 304
     }
 }

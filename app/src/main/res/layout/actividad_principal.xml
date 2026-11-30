@@ -521,6 +521,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Conexión directa con cuenta Gmail del teléfono -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -533,98 +534,75 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Conexión Google Drive (OAuth 2.0 PKCE)"
+                        android:text="Vincular cuenta Gmail"
                         android:textColor="@color/hierro"
-                        android:textSize="16sp"
+                        android:textSize="17sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Client ID de Google Cloud"
-                        android:textColor="@color/texto_suave"
-                        android:textSize="12sp" />
-
-                    <EditText
-                        android:id="@+id/edtClientId"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
                         android:layout_marginTop="4dp"
-                        android:background="@drawable/fondo_input"
-                        android:hint="xxxxx.apps.googleusercontent.com"
-                        android:inputType="textNoSuggestions"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:textColor="@color/hierro"
+                        android:text="Elige directamente una cuenta @gmail.com ya iniciada en tu teléfono mediante Google Play Services."
+                        android:textColor="@color/texto_suave"
                         android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnConectarGmailNativo"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/fondo_boton"
+                        android:text="Conectar con cuenta Gmail"
+                        android:textAllCaps="false"
+                        android:textColor="@color/blanco"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Client Secret (opcional, solo si tu cliente es tipo Escritorio)"
-                        android:textColor="@color/texto_suave"
-                        android:textSize="12sp" />
-
-                    <EditText
-                        android:id="@+id/edtClientSecret"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="4dp"
-                        android:background="@drawable/fondo_input"
-                        android:hint="Opcional"
-                        android:inputType="textPassword"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:textColor="@color/hierro"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="14dp"
                         android:text="Carpeta raíz de backup en Google Drive"
                         android:textColor="@color/texto_suave"
                         android:textSize="12sp" />
 
-                    <EditText
-                        android:id="@+id/edtCarpetaRaizDrive"
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="46dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:background="@drawable/fondo_input"
-                        android:hint="SyncHide"
-                        android:inputType="text"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:textColor="@color/hierro"
-                        android:textSize="14sp" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/btnConectarGoogle"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="14dp"
-                        android:background="@drawable/fondo_boton"
-                        android:text="Conectar con Google (navegador)"
-                        android:textAllCaps="false"
-                        android:textColor="@color/blanco"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        <EditText
+                            android:id="@+id/edtCarpetaRaizDrive"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/fondo_input"
+                            android:hint="SyncHide"
+                            android:inputType="text"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/hierro"
+                            android:textSize="14sp" />
 
-                    <Button
-                        android:id="@+id/btnTokenManual"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="8dp"
-                        android:background="@drawable/fondo_boton_secundario"
-                        android:text="Pegar token OAuth manualmente"
-                        android:textAllCaps="false"
-                        android:textColor="@color/hierro"
-                        android:textSize="13sp" />
+                        <Button
+                            android:id="@+id/btnGuardarRaizDrive"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/fondo_boton_secundario"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:text="Guardar"
+                            android:textAllCaps="false"
+                            android:textColor="@color/hierro"
+                            android:textSize="13sp" />
+                    </LinearLayout>
                 </LinearLayout>
 
+                <!-- Datos para registro único en Google Cloud (Android) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -637,9 +615,150 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/ayuda_oauth"
+                        android:text="Datos de esta app (Google Cloud)"
+                        android:textColor="@color/hierro"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Paquete: com.ea.synchide"
+                        android:textColor="@color/hierro"
+                        android:textSize="12sp"
+                        android:typeface="monospace" />
+
+                    <TextView
+                        android:id="@+id/txtSha1App"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="SHA-1: …"
+                        android:textColor="@color/hierro"
+                        android:textSize="11sp"
+                        android:typeface="monospace" />
+
+                    <Button
+                        android:id="@+id/btnCopiarSha1"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/fondo_boton_secundario"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="Copiar huella SHA-1"
+                        android:textAllCaps="false"
+                        android:textColor="@color/hierro"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/ayuda_gmail_nativo"
                         android:textColor="@color/texto_suave"
                         android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- Opciones avanzadas (OAuth manual / Client ID) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/fondo_tarjeta"
+                    android:elevation="1dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:id="@+id/btnToggleAvanzadoGoogle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="▸ Opciones avanzadas (Client ID / Token manual)"
+                        android:textColor="@color/naranja"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/panelOAuthAvanzado"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Client ID de Google Cloud"
+                            android:textColor="@color/texto_suave"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/edtClientId"
+                            android:layout_width="match_parent"
+                            android:layout_height="46dp"
+                            android:layout_marginTop="4dp"
+                            android:background="@drawable/fondo_input"
+                            android:hint="xxxxx.apps.googleusercontent.com"
+                            android:inputType="textNoSuggestions"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/hierro"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Client Secret (opcional)"
+                            android:textColor="@color/texto_suave"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/edtClientSecret"
+                            android:layout_width="match_parent"
+                            android:layout_height="46dp"
+                            android:layout_marginTop="4dp"
+                            android:background="@drawable/fondo_input"
+                            android:hint="Opcional"
+                            android:inputType="textPassword"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/hierro"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnConectarGoogle"
+                            android:layout_width="match_parent"
+                            android:layout_height="42dp"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/fondo_boton_secundario"
+                            android:text="Conectar con navegador (OAuth PKCE)"
+                            android:textAllCaps="false"
+                            android:textColor="@color/hierro"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnTokenManual"
+                            android:layout_width="match_parent"
+                            android:layout_height="42dp"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/fondo_boton_secundario"
+                            android:text="Pegar token OAuth manualmente"
+                            android:textAllCaps="false"
+                            android:textColor="@color/hierro"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="@string/ayuda_oauth"
+                            android:textColor="@color/texto_suave"
+                            android:textSize="12sp" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
 

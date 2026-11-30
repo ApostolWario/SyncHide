@@ -99,6 +99,7 @@ class OAuthGoogle(private val context: Context) {
         val refresh = json.optString("refresh_token")
         val expiresIn = json.optLong("expires_in", 3600L)
 
+        prefs.modoAuthGoogle = PreferenciasSeguras.MODO_AUTH_OAUTH
         prefs.accessToken = access
         if (refresh.isNotEmpty()) {
             prefs.refreshToken = refresh
@@ -111,6 +112,26 @@ class OAuthGoogle(private val context: Context) {
     }
 
     /**
+     * Guarda la sesión obtenida mediante el selector nativo de cuentas Gmail (Play Services Auth)
+     * y consulta los datos de correo y cuota de Google Drive.
+     */
+    fun guardarSesionGmailNativo(correoElegido: String?, accessToken: String): InfoCuentaGoogle {
+        val limpio = accessToken.trim()
+        require(limpio.isNotEmpty()) { "Token de Gmail vacío." }
+
+        val perfil = consultarYGuardarPerfil(limpio)
+        prefs.modoAuthGoogle = PreferenciasSeguras.MODO_AUTH_GMAIL_NATIVO
+        if (prefs.correoCuentaGoogle.isEmpty() && !correoElegido.isNullOrBlank()) {
+            prefs.correoCuentaGoogle = correoElegido.trim()
+        }
+        prefs.accessToken = limpio
+        prefs.refreshToken = ""
+        // Los tokens emitidos por Play Services suelen durar ~60 min; renovamos antes de expirar
+        prefs.tokenExpiraEnMs = System.currentTimeMillis() + 50L * 60_000L
+        return perfil
+    }
+
+    /**
      * Guarda un token OAuth manual (por ejemplo obtenido desde OAuth 2.0 Playground)
      * y verifica que funciona consultando el perfil de Google Drive.
      */
@@ -119,6 +140,7 @@ class OAuthGoogle(private val context: Context) {
         require(limpio.isNotEmpty()) { "Introduce un token de acceso válido." }
 
         val perfil = consultarYGuardarPerfil(limpio)
+        prefs.modoAuthGoogle = PreferenciasSeguras.MODO_AUTH_MANUAL
         prefs.accessToken = limpio
         if (tokenRefresco.trim().isNotEmpty()) {
             prefs.refreshToken = tokenRefresco.trim()
@@ -128,7 +150,8 @@ class OAuthGoogle(private val context: Context) {
     }
 
     /**
-     * Devuelve un access_token listo para usar, refrescándolo automáticamente si expiró.
+     * Devuelve un access_token listo para usar, refrescándolo automáticamente si expiró
+     * (mediante Play Services en modo Gmail nativo o refresh_token en OAuth PKCE).
      * Debe llamarse en un hilo de fondo.
      */
     @Synchronized
@@ -139,6 +162,15 @@ class OAuthGoogle(private val context: Context) {
 
         if (actual.isNotEmpty() && (expira == 0L || ahora < expira - 60_000L)) {
             return actual
+        }
+
+        // Renovación silenciosa nativa para cuentas Gmail (Google Play Services Auth)
+        if (prefs.modoAuthGoogle == PreferenciasSeguras.MODO_AUTH_GMAIL_NATIVO) {
+            val correo = prefs.correoCuentaGoogle
+            val nuevo = AuthGmailNativo.obtenerTokenSilencioso(context, correo)
+            prefs.accessToken = nuevo
+            prefs.tokenExpiraEnMs = System.currentTimeMillis() + 50L * 60_000L
+            return nuevo
         }
 
         val refresh = prefs.refreshToken

@@ -172,10 +172,20 @@ class PreferenciasSeguras(context: Context) {
         get() = prefs.getString(CLAVE_OAUTH_STATE, "") ?: ""
         set(value) = prefs.edit().putString(CLAVE_OAUTH_STATE, value).apply()
 
-    fun estaConectadoGoogle(): Boolean = accessToken.isNotEmpty() || refreshToken.isNotEmpty()
+    var modoAuthGoogle: String
+        get() = prefs.getString(CLAVE_MODO_AUTH_GOOGLE, "") ?: ""
+        set(value) = prefs.edit().putString(CLAVE_MODO_AUTH_GOOGLE, value).apply()
+
+    fun estaConectadoGoogle(): Boolean {
+        if (modoAuthGoogle == MODO_AUTH_GMAIL_NATIVO && correoCuentaGoogle.isNotEmpty()) {
+            return true
+        }
+        return accessToken.isNotEmpty() || refreshToken.isNotEmpty()
+    }
 
     fun cerrarSesionGoogle() {
         prefs.edit()
+            .remove(CLAVE_MODO_AUTH_GOOGLE)
             .remove(CLAVE_ACCESS_TOKEN)
             .remove(CLAVE_REFRESH_TOKEN)
             .remove(CLAVE_TOKEN_EXPIRA)
@@ -315,6 +325,9 @@ class PreferenciasSeguras(context: Context) {
         private const val ALIAS_CLAVE = "synchide_aes_gcm_key"
 
         const val REDIRECT_URI_DEFECTO = "com.ea.synchide:/oauth2redirect"
+        const val MODO_AUTH_GMAIL_NATIVO = "gmail_nativo"
+        const val MODO_AUTH_OAUTH = "oauth_pkce"
+        const val MODO_AUTH_MANUAL = "token_manual"
         const val MAX_INTENTOS_FALLIDOS = 5
         private const val TIEMPO_BLOQUEO_MS = 30_000L
 
@@ -339,6 +352,7 @@ class PreferenciasSeguras(context: Context) {
         private const val CLAVE_TOKEN_EXPIRA = "oauth_token_expira"
         private const val CLAVE_PKCE_VERIFIER = "oauth_pkce_verifier"
         private const val CLAVE_OAUTH_STATE = "oauth_state"
+        private const val CLAVE_MODO_AUTH_GOOGLE = "google_modo_auth"
 
         private const val CLAVE_MONITOR_CALIENTE = "monitor_caliente_activo"
         private const val CLAVE_PROGRAMACION_ACTIVA = "programacion_activa"

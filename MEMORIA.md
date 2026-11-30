@@ -5,3 +5,5 @@
 - 2026-11-29: Paquete renombrado por petición del usuario a `com.ea.synchide` (`namespace`, `applicationId`, ruta `app/src/main/java/com/ea/synchide`, acciones internas y URI OAuth `com.ea.synchide:/oauth2redirect`).
 - 2026-11-29: Icono de aplicación generado desde `adjuntos/218901.jpg` en `mipmap-mdpi..xxxhdpi` (`ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`) y adaptive icons en `mipmap-anydpi-v26`.
 - 2026-11-29: Versión `0.0.1-alpha` (`versionCode 1`) compilada en `app/build/outputs/apk/debug/app-debug.apk` y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.1-alpha`).
+- 2026-11-30: Añadido selector nativo de cuentas Gmail con `play-services-auth:21.3.0` (`AuthGmailNativo`, `AuthorizationClient`, renovación silenciosa en segundo plano, `android.useAndroidX=true`) y huella SHA-1 visible/copiable en pestaña Google (`BA:6F:E0:0A:84:B9:7D:E5:5F:00:03:2C:95:18:6C:B6:49:A2:C7:D8` para debug).
+- 2026-11-30: Versión `0.0.2-alpha` (`versionCode 2`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.2-alpha`).

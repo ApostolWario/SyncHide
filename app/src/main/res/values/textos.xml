@@ -17,5 +17,6 @@
     <string name="tab_nube">Google</string>
     <string name="tab_seguridad">Oculto</string>
 
-    <string name="ayuda_oauth">Cómo conectar tu cuenta Google:\n1. Abre Google Cloud Console y crea un proyecto.\n2. Habilita «Google Drive API».\n3. Crea credenciales OAuth 2.0 (Aplicación Android o Escritorio) y copia el Client ID aquí.\n4. Usa como URI de redirección: com.ea.synchide:/oauth2redirect (o conéctate al instante pegando un token de OAuth 2.0 Playground).</string>
+    <string name="ayuda_gmail_nativo">Registro único en Google Cloud (gratis con tu Gmail):\n1. Entra en console.cloud.google.com y habilita «Google Drive API».\n2. En Credenciales → Crear credenciales → ID de cliente OAuth → tipo «Android».\n3. Introduce el paquete com.ea.synchide y la huella SHA-1 mostrada arriba (no hace falta pegar ningún Client ID en la app).</string>
+    <string name="ayuda_oauth">Modo avanzado (OAuth 2.0 en navegador): usa redirección com.ea.synchide:/oauth2redirect o pega un token válido con alcance drive.file.</string>
 </resources>
