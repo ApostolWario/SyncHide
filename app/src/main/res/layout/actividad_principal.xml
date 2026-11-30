@@ -1537,6 +1537,85 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Widget de hosts en línea (exclusivo del Modo Servidor) -->
+                <LinearLayout
+                    android:id="@+id/tarjetaWidgetServidor"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/fondo_tarjeta"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="18dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <FrameLayout
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:background="@drawable/fondo_chip_verde">
+
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="Widget Servidor"
+                                android:src="@drawable/ic_rol_servidor"
+                                android:tint="@color/verde_servidor" />
+                        </FrameLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Widget de hosts en línea"
+                                android:textColor="@color/tinta"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/txtEstadoWidgetServidor"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Widgets activos en inicio: 0"
+                                android:textColor="@color/tinta_suave"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Supervisa desde tu escritorio qué clientes están conectados, refresca su estado con un toque y abre su explorador remoto al instante."
+                        android:textColor="@color/tinta_suave"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnFijarWidgetServidor"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/fondo_boton_secundario_verde"
+                        android:text="Añadir widget de hosts en línea"
+                        android:textAllCaps="false"
+                        android:textColor="@color/verde_servidor"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <!-- PIN (exclusivo del Modo Cliente) -->
                 <LinearLayout
                     android:id="@+id/tarjetaPinSeguridad"

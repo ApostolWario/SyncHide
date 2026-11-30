@@ -11,6 +11,8 @@ import android.content.Intent
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.ModoProgramacion
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.seguridad.GestorVisibilidad
+import com.ea.synchide.widget.WidgetAcceso
 import java.util.Calendar
 import java.util.concurrent.Executors
 
@@ -174,6 +176,8 @@ class ReceptorArranque : BroadcastReceiver() {
             return
         }
         val prefs = PreferenciasSeguras(context)
+        GestorVisibilidad.sincronizarWidgetsSegunRol(context, prefs.rolLocal)
+        WidgetAcceso.actualizarTodos(context)
         if (!prefs.iniciarConSistema) return
 
         if (prefs.programacionActiva) {

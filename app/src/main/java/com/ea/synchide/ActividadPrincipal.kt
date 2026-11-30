@@ -64,6 +64,7 @@ import com.ea.synchide.sincronizacion.ExploradorSaf
 import com.ea.synchide.sincronizacion.MotorSincronizacion
 import com.ea.synchide.sincronizacion.ProgramadorSync
 import com.ea.synchide.widget.WidgetAcceso
+import com.ea.synchide.widget.WidgetServidorHosts
 import com.ea.synchide.widget.WidgetStealth
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -197,6 +198,9 @@ class ActividadPrincipal : Activity() {
     private lateinit var txtVersionAppActual: TextView
     private lateinit var txtEstadoActualizacion: TextView
     private lateinit var btnComprobarActualizaciones: Button
+    private lateinit var tarjetaWidgetServidor: LinearLayout
+    private lateinit var txtEstadoWidgetServidor: TextView
+    private lateinit var btnFijarWidgetServidor: Button
     private lateinit var tarjetaPinSeguridad: LinearLayout
     private lateinit var tarjetaOcultacionWidget: LinearLayout
     private lateinit var txtEstadoPin: TextView
@@ -317,6 +321,7 @@ class ActividadPrincipal : Activity() {
         mostrarPestana(pestanaActual)
         actualizarBarraProgresoSync()
         refrescarTodo()
+        WidgetAcceso.actualizarTodos(this)
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         handlerUi.post(refrescoCuentaAtrasCodigo)
         handlerUi.removeCallbacks(refrescoPresenciaClientes)
@@ -498,6 +503,9 @@ class ActividadPrincipal : Activity() {
         txtVersionAppActual = findViewById(R.id.txtVersionAppActual)
         txtEstadoActualizacion = findViewById(R.id.txtEstadoActualizacion)
         btnComprobarActualizaciones = findViewById(R.id.btnComprobarActualizaciones)
+        tarjetaWidgetServidor = findViewById(R.id.tarjetaWidgetServidor)
+        txtEstadoWidgetServidor = findViewById(R.id.txtEstadoWidgetServidor)
+        btnFijarWidgetServidor = findViewById(R.id.btnFijarWidgetServidor)
         tarjetaPinSeguridad = findViewById(R.id.tarjetaPinSeguridad)
         tarjetaOcultacionWidget = findViewById(R.id.tarjetaOcultacionWidget)
         txtEstadoPin = findViewById(R.id.txtEstadoPin)
@@ -613,6 +621,22 @@ class ActividadPrincipal : Activity() {
 
         btnComprobarActualizaciones.setOnClickListener {
             comprobarActualizacionesApp()
+        }
+
+        btnFijarWidgetServidor.setOnClickListener {
+            GestorVisibilidad.sincronizarWidgetsSegunRol(this, RolLocal.SERVIDOR)
+            val solicitado = GestorVisibilidad.solicitarFijarWidgetServidor(this)
+            if (solicitado) {
+                mostrarAviso("Confirma en el aviso del sistema para fijar el widget «Hosts en línea» en tu escritorio.")
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Añadir widget manualmente")
+                    .setMessage(
+                        "Mantén pulsado un espacio vacío de tu pantalla de inicio → Widgets → busca «Hosts en línea» (SyncHide) y colócalo para ver tus Clientes conectados."
+                    )
+                    .setPositiveButton("Entendido", null)
+                    .show()
+            }
         }
 
         btnBloquearAhora.setOnClickListener {
@@ -894,6 +918,8 @@ class ActividadPrincipal : Activity() {
         txtAyudaVinculacion.setText(if (esServidor) R.string.ayuda_rol_servidor else R.string.ayuda_rol_cliente)
 
         // Panel Ajustes / Oculto (el modo oculto: PIN, widget, icono y bloqueo de capturas es exclusivo del Cliente)
+        GestorVisibilidad.sincronizarWidgetsSegunRol(this, prefs.rolLocal)
+        tarjetaWidgetServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
         tarjetaPinSeguridad.visibility = if (esServidor) View.GONE else View.VISIBLE
         tarjetaOcultacionWidget.visibility = if (esServidor) View.GONE else View.VISIBLE
         if (esServidor && GestorVisibilidad.estaIconoOculto(this)) {
@@ -1548,6 +1574,13 @@ class ActividadPrincipal : Activity() {
                 "Todavía no hay ningún widget colocado en la pantalla de inicio."
             }
 
+            val widgetsServidor = GestorVisibilidad.cantidadWidgetsServidorColocados(this)
+            txtEstadoWidgetServidor.text = if (widgetsServidor > 0) {
+                "Widgets de hosts activos en pantalla de inicio: $widgetsServidor"
+            } else {
+                "Todavía no hay ningún widget de hosts colocado en inicio."
+            }
+
             val idxEstilo = EstiloWidget.entries.indexOf(prefs.estiloWidget).coerceAtLeast(0)
             spEstiloWidget.setSelection(idxEstilo)
             actualizarControlesEstiloWidget(prefs.estiloWidget)
@@ -1980,6 +2013,7 @@ class ActividadPrincipal : Activity() {
                         }
                     }
                 }
+                WidgetServidorHosts.actualizarInstancias(applicationContext)
             } catch (_: Exception) {
             } finally {
                 sondeoPresenciaEnCurso.set(false)

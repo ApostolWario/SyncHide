@@ -127,6 +127,21 @@
                 android:resource="@xml/widget_stealth_info" />
         </receiver>
 
+        <!-- Widget de hosts en línea (exclusivo Modo Servidor) -->
+        <receiver
+            android:name=".widget.WidgetServidorHosts"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/widget_servidor_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.ea.synchide.widget.ACCION_REFRESCAR_HOSTS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_servidor_hosts_info" />
+        </receiver>
+
     </application>
 
 </manifest>

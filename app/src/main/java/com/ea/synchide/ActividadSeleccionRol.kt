@@ -14,6 +14,7 @@ import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.SesionBloqueo
 import com.ea.synchide.red.GestorVinculacion
 import com.ea.synchide.seguridad.GestorVisibilidad
+import com.ea.synchide.widget.WidgetAcceso
 
 /**
  * Pantalla de selección inicial de rol (Cliente o Servidor).
@@ -86,6 +87,8 @@ class ActividadSeleccionRol : Activity() {
                 "Icono del launcher restaurado (el modo oculto es exclusivo del Modo Cliente)."
             )
         }
+        GestorVisibilidad.sincronizarWidgetsSegunRol(this, rol)
+        WidgetAcceso.actualizarTodos(this)
         BaseDatosSync.obtener(this).registrarEvento("ROL", "Dispositivo configurado en modo ${rol.etiqueta}.")
 
         val tabInicial = if (rol == RolLocal.SERVIDOR) {

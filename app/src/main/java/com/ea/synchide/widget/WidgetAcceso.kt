@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.widget.RemoteViews
 import com.ea.synchide.R
 import com.ea.synchide.datos.BaseDatosSync
@@ -22,6 +23,13 @@ import java.util.Locale
  */
 class WidgetAcceso : AppWidgetProvider() {
 
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACCION_FORZAR_ACTUALIZACION) {
+            actualizarTodos(context)
+        }
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -37,7 +45,19 @@ class WidgetAcceso : AppWidgetProvider() {
         actualizarTodos(context)
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        actualizarInstancia(context, appWidgetManager, appWidgetId)
+    }
+
     companion object {
+        const val ACCION_FORZAR_ACTUALIZACION = "com.ea.synchide.widget.ACCION_FORZAR_ACTUALIZACION"
+
         fun actualizarTodos(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, WidgetAcceso::class.java))
@@ -45,6 +65,7 @@ class WidgetAcceso : AppWidgetProvider() {
                 actualizarInstancia(context, manager, id)
             }
             WidgetStealth.actualizarInstancias(context)
+            WidgetServidorHosts.actualizarInstancias(context)
         }
 
         internal fun construirPendingIntentDesbloqueo(context: Context, requestCode: Int): PendingIntent {
@@ -110,6 +131,9 @@ class WidgetAcceso : AppWidgetProvider() {
 
             val pi = construirPendingIntentDesbloqueo(context, appWidgetId + 500)
             vistas.setOnClickPendingIntent(R.id.widgetContenedor, pi)
+            if (estilo == EstiloWidget.STEALTH) {
+                vistas.setOnClickPendingIntent(R.id.widgetStealthBoton, pi)
+            }
             manager.updateAppWidget(appWidgetId, vistas)
         }
     }

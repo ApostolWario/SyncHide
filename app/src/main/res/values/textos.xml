@@ -6,6 +6,8 @@
     <string name="widget_descripcion">Widget discreto con desbloqueo por PIN para abrir SyncHide.</string>
     <string name="widget_stealth_nombre">Stealth</string>
     <string name="widget_stealth_descripcion">Widget 1×1 totalmente traslúcido para abrir SyncHide con PIN.</string>
+    <string name="widget_servidor_nombre">Hosts en línea</string>
+    <string name="widget_servidor_descripcion">Muestra los clientes SyncHide conectados y permite refrescar o abrir su explorador remoto.</string>
 
     <string name="pin_titulo_desbloqueo">Acceso protegido</string>
     <string name="pin_subtitulo_desbloqueo">Introduce tu PIN para abrir la aplicación</string>
