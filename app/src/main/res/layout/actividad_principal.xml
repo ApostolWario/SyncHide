@@ -198,6 +198,49 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Aviso de permiso de acceso a archivos para exploración y sincronización -->
+                <LinearLayout
+                    android:id="@+id/tarjetaPermisoAlmacenamiento"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/fondo_tarjeta"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="14dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Permiso de lectura de carpetas y archivos"
+                        android:textColor="@color/hierro"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Concédelo en los dispositivos Cliente para leer toda la estructura de carpetas, permitir que el Servidor añada/quite carpetas y ver fotos o vídeos en streaming."
+                        android:textColor="@color/texto_suave"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnConcederPermisoAlmacenamiento"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/fondo_boton"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="Conceder acceso a archivos"
+                        android:textAllCaps="false"
+                        android:textColor="@color/blanco"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

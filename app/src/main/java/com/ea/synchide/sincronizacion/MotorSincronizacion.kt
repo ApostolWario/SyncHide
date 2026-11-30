@@ -7,21 +7,26 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.provider.DocumentsContract
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.CarpetaSincronizacion
+import com.ea.synchide.datos.DireccionSync
 import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.RegistroArchivo
 import com.ea.synchide.datos.ResultadoSincronizacion
 import com.ea.synchide.red.ClienteSyncLan
 import com.ea.synchide.red.DescubridorLan
+import com.ea.synchide.red.ProtocoloLan
+import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.widget.WidgetAcceso
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Motor central que compara los directorios SAF locales con el índice SQLite
- * y transfiere los archivos nuevos o modificados (cifrados con AES-256-GCM)
- * hacia todos los dispositivos SyncHide de confianza activos en la red local Wi-Fi.
+ * Motor central de sincronización local Wi-Fi:
+ * - Como Cliente: sube carpetas en modo CLIENTE_A_SERVIDOR o BIDIRECCIONAL hacia sus Servidores vinculados.
+ * - Como Servidor: envía carpetas en modo SERVIDOR_A_CLIENTE o BIDIRECCIONAL desde
+ *   <Recepción>/<NombreCliente>/<Carpeta> hacia sus Clientes vinculados.
  */
 object MotorSincronizacion {
 
@@ -32,7 +37,10 @@ object MotorSincronizacion {
     fun estaSincronizando(): Boolean = enEjecucion.get()
 
     /**
-     * Sincroniza todas las carpetas activas hacia todos los dispositivos de confianza activos.
+     * Ejecuta sincronización completa:
+     * - Si este dispositivo tiene Servidores vinculados, sube sus carpetas activas hacia ellos.
+     * - Si este dispositivo tiene Clientes vinculados, empuja hacia ellos las carpetas configuradas
+     *   como SERVIDOR_A_CLIENTE o BIDIRECCIONAL.
      */
     fun sincronizarTodas(
         context: Context,
@@ -41,20 +49,61 @@ object MotorSincronizacion {
     ): ResultadoSincronizacion {
         val db = BaseDatosSync.obtener(context)
         val carpetas = db.listarCarpetasActivas()
-        return ejecutarLista(context, carpetas, origen, ignorarRestricciones)
+        val servidores = db.listarServidoresActivos()
+        val clientes = db.listarClientesActivos()
+
+        if (servidores.isEmpty() && clientes.isEmpty()) {
+            val msg = "Vincula un dispositivo SyncHide en Red Wi-Fi antes de sincronizar."
+            if (origen != "Caliente") db.registrarEvento("AVISO", msg)
+            return ResultadoSincronizacion(errores = 1, mensaje = msg)
+        }
+
+        var subidos = 0
+        var actualizados = 0
+        var omitidos = 0
+        var errores = 0
+
+        if (servidores.isNotEmpty() && carpetas.isNotEmpty()) {
+            val rCli = ejecutarClienteAServidor(context, carpetas, servidores, origen, ignorarRestricciones)
+            subidos += rCli.subidos
+            actualizados += rCli.actualizados
+            omitidos += rCli.omitidos
+            errores += rCli.errores
+        }
+
+        if (clientes.isNotEmpty()) {
+            for (cli in clientes) {
+                val rSrv = sincronizarServidorHaciaCliente(context, cli, origen, ignorarRestricciones)
+                subidos += rSrv.subidos
+                actualizados += rSrv.actualizados
+                omitidos += rSrv.omitidos
+                errores += rSrv.errores
+            }
+        }
+
+        val resumen = buildString {
+            append("Transferidos: ").append(subidos + actualizados)
+            if (errores > 0) append(", errores: ").append(errores)
+            if (subidos == 0 && actualizados == 0 && errores == 0) append(" (todo al día)")
+        }
+        return ResultadoSincronizacion(subidos, actualizados, omitidos, errores, resumen)
     }
 
     /**
-     * Sincroniza únicamente las carpetas con detección en caliente activa.
+     * Sincroniza únicamente las carpetas del Cliente con detección en caliente activa.
      */
     fun sincronizarCarpetasCalientes(context: Context): ResultadoSincronizacion {
         val db = BaseDatosSync.obtener(context)
         val carpetas = db.listarCarpetasCalientes()
-        return ejecutarLista(context, carpetas, "Caliente", ignorarRestricciones = false)
+        val servidores = db.listarServidoresActivos()
+        if (carpetas.isEmpty() || servidores.isEmpty()) {
+            return ResultadoSincronizacion(mensaje = "Sin carpetas calientes o sin servidor vinculado.")
+        }
+        return ejecutarClienteAServidor(context, carpetas, servidores, "Caliente", ignorarRestricciones = false)
     }
 
     /**
-     * Sincroniza una sola carpeta concreta bajo demanda.
+     * Sincroniza una sola carpeta concreta del Cliente hacia sus Servidores vinculados.
      */
     fun sincronizarCarpeta(
         context: Context,
@@ -64,12 +113,104 @@ object MotorSincronizacion {
         val db = BaseDatosSync.obtener(context)
         val carpeta = db.obtenerCarpetaPorId(carpetaId)
             ?: return ResultadoSincronizacion(errores = 1, mensaje = "Carpeta no encontrada.")
-        return ejecutarLista(context, listOf(carpeta), origen, ignorarRestricciones = true)
+        if (carpeta.direccionSync == DireccionSync.SERVIDOR_A_CLIENTE) {
+            return ResultadoSincronizacion(
+                mensaje = "Esta carpeta está en modo Servidor → Cliente (se sincroniza desde el Servidor)."
+            )
+        }
+        val servidores = db.listarServidoresActivos()
+        if (servidores.isEmpty()) {
+            return ResultadoSincronizacion(errores = 1, mensaje = "No hay ningún Servidor vinculado.")
+        }
+        return ejecutarClienteAServidor(context, listOf(carpeta), servidores, origen, ignorarRestricciones = true)
     }
 
-    private fun ejecutarLista(
+    /**
+     * Empuja desde el Servidor hacia un Cliente las carpetas cuya dirección sea
+     * SERVIDOR_A_CLIENTE o BIDIRECCIONAL.
+     */
+    fun sincronizarServidorHaciaCliente(
+        context: Context,
+        clienteBase: DispositivoConfianza,
+        origen: String = "Servidor",
+        ignorarRestricciones: Boolean = true
+    ): ResultadoSincronizacion {
+        if (!enEjecucion.compareAndSet(false, true)) {
+            return ResultadoSincronizacion(mensaje = "Ya hay una sincronización en curso.")
+        }
+
+        val appCtx = context.applicationContext
+        val prefs = PreferenciasSeguras(appCtx)
+        val db = BaseDatosSync.obtener(appCtx)
+
+        try {
+            val fallo = comprobarRestricciones(appCtx, prefs, ignorarRestricciones)
+            if (fallo != null) {
+                return ResultadoSincronizacion(mensaje = fallo)
+            }
+
+            val cliente = db.obtenerDispositivoPorIdRemoto(clienteBase.idDispositivo) ?: clienteBase
+            val carpetasRemotas = ClienteSyncLan.listarCarpetasSyncDeCliente(appCtx, cliente)
+                .filter {
+                    it.activa && (
+                        it.direccionSync == DireccionSync.SERVIDOR_A_CLIENTE ||
+                            it.direccionSync == DireccionSync.BIDIRECCIONAL
+                        )
+                }
+
+            if (carpetasRemotas.isEmpty()) {
+                return ResultadoSincronizacion(
+                    mensaje = "No hay carpetas en modo Servidor → Cliente o Bidireccional para ${cliente.nombre}."
+                )
+            }
+
+            var enviados = 0
+            var errores = 0
+
+            for (carpeta in carpetasRemotas) {
+                val archivosEnServidor = listarArchivosServidorParaCliente(appCtx, cliente.nombre, carpeta.carpetaRemota)
+                for (archivo in archivosEnServidor) {
+                    try {
+                        ClienteSyncLan.enviarArchivoACliente(
+                            context = appCtx,
+                            cliente = cliente,
+                            carpetaRemota = carpeta.carpetaRemota,
+                            rutaRelativa = archivo.rutaRelativa,
+                            mimeType = archivo.mimeType,
+                            tamano = archivo.tamano,
+                            ultimaModificacion = archivo.ultimaModificacion,
+                            abrirEntrada = { ExploradorSaf.abrirEntradaArchivo(appCtx, archivo) }
+                        )
+                        enviados++
+                    } catch (e: Exception) {
+                        errores++
+                        db.registrarEvento("ERROR", "Servidor → ${cliente.nombre} (${archivo.nombre}): ${e.message ?: "fallo"}")
+                        if (e is java.net.ConnectException || e is java.net.SocketTimeoutException) break
+                    }
+                }
+            }
+
+            val msg = "Servidor → ${cliente.nombre}: $enviados archivo(s) enviados" +
+                if (errores > 0) ", $errores error(es)" else ""
+            prefs.ultimaSyncGlobal = System.currentTimeMillis()
+            prefs.ultimoResumenGlobal = msg
+            db.registrarEvento(if (errores > 0) "AVISO" else "SYNC", "[$origen] $msg")
+            notificarCambiosUi(appCtx)
+            return ResultadoSincronizacion(subidos = enviados, errores = errores, mensaje = msg)
+        } catch (e: Exception) {
+            val msg = e.message ?: "Error sincronizando hacia ${clienteBase.nombre}."
+            db.registrarEvento("ERROR", "[$origen] $msg")
+            notificarCambiosUi(appCtx)
+            return ResultadoSincronizacion(errores = 1, mensaje = msg)
+        } finally {
+            enEjecucion.set(false)
+        }
+    }
+
+    private fun ejecutarClienteAServidor(
         context: Context,
         carpetas: List<CarpetaSincronizacion>,
+        servidores: List<DispositivoConfianza>,
         origen: String,
         ignorarRestricciones: Boolean
     ): ResultadoSincronizacion {
@@ -82,15 +223,12 @@ object MotorSincronizacion {
         val db = BaseDatosSync.obtener(appCtx)
 
         try {
-            if (carpetas.isEmpty()) {
-                return ResultadoSincronizacion(mensaje = "No hay carpetas activas configuradas.")
+            val elegibles = carpetas.filter {
+                it.direccionSync == DireccionSync.CLIENTE_A_SERVIDOR ||
+                    it.direccionSync == DireccionSync.BIDIRECCIONAL
             }
-
-            val peers = db.listarDispositivosConfianzaActivos()
-            if (peers.isEmpty()) {
-                val msg = "Vincula al menos un dispositivo SyncHide de confianza en Red Wi-Fi."
-                if (origen != "Caliente") db.registrarEvento("AVISO", msg)
-                return ResultadoSincronizacion(errores = 1, mensaje = msg)
+            if (elegibles.isEmpty()) {
+                return ResultadoSincronizacion(mensaje = "No hay carpetas configuradas para enviar al Servidor.")
             }
 
             val falloRestriccion = comprobarRestricciones(appCtx, prefs, ignorarRestricciones)
@@ -99,7 +237,6 @@ object MotorSincronizacion {
                 return ResultadoSincronizacion(mensaje = falloRestriccion)
             }
 
-            // Sonda rápida UDP para refrescar direcciones IP en la Wi-Fi antes de conectar
             DescubridorLan.enviarSondaUdp(appCtx)
 
             var totalSubidos = 0
@@ -107,10 +244,9 @@ object MotorSincronizacion {
             var totalOmitidos = 0
             var totalErrores = 0
 
-            for (carpeta in carpetas) {
-                val treeUri = Uri.parse(carpeta.uriArbol)
+            for (carpeta in elegibles) {
                 val archivosLocales = try {
-                    ExploradorSaf.listarArchivos(appCtx, treeUri, carpeta.incluirSubcarpetas)
+                    ExploradorSaf.listarArchivos(appCtx, carpeta.uriArbol, carpeta.incluirSubcarpetas)
                 } catch (e: Exception) {
                     totalErrores++
                     val err = e.message ?: "No se pudo leer la carpeta local."
@@ -128,20 +264,20 @@ object MotorSincronizacion {
                 var actualizadosCarpeta = 0
                 var erroresCarpeta = 0
 
-                for (peerBase in peers) {
-                    val peer = db.obtenerDispositivoPorIdRemoto(peerBase.idDispositivo) ?: peerBase
+                for (srvBase in servidores) {
+                    val srv = db.obtenerDispositivoPorIdRemoto(srvBase.idDispositivo) ?: srvBase
                     try {
-                        val res = sincronizarCarpetaConPeer(appCtx, db, carpeta, archivosLocales, peer)
+                        val res = sincronizarCarpetaConServidor(appCtx, db, carpeta, archivosLocales, srv)
                         subidosCarpeta += res.subidos
                         actualizadosCarpeta += res.actualizados
                         totalOmitidos += res.omitidos
                         erroresCarpeta += res.errores
                     } catch (e: Exception) {
                         erroresCarpeta++
-                        val detalle = e.message ?: "Sin respuesta en ${peer.ultimaIp}"
+                        val detalle = e.message ?: "Sin respuesta en ${srv.ultimaIp}"
                         db.registrarEvento(
                             "ERROR",
-                            "[$origen] ${carpeta.nombreMostrar} → ${peer.nombre}: $detalle"
+                            "[$origen] ${carpeta.nombreMostrar} → ${srv.nombre}: $detalle"
                         )
                     }
                 }
@@ -154,7 +290,7 @@ object MotorSincronizacion {
                 val cambiosCarpeta = subidosCarpeta + actualizadosCarpeta
                 val estadoTexto = when {
                     erroresCarpeta > 0 && cambiosCarpeta > 0 -> "Parcial (+$cambiosCarpeta, $erroresCarpeta err.)"
-                    erroresCarpeta > 0 -> "Dispositivo no accesible ($erroresCarpeta err.)"
+                    erroresCarpeta > 0 -> "Servidor no accesible ($erroresCarpeta err.)"
                     cambiosCarpeta > 0 -> "Sincronizada (+$cambiosCarpeta)"
                     else -> "Al día ($totalIndexados archivos)"
                 }
@@ -203,14 +339,14 @@ object MotorSincronizacion {
         }
     }
 
-    private fun sincronizarCarpetaConPeer(
+    private fun sincronizarCarpetaConServidor(
         context: Context,
         db: BaseDatosSync,
         carpeta: CarpetaSincronizacion,
         archivosLocales: List<ArchivoLocalSaf>,
-        peer: DispositivoConfianza
+        servidor: DispositivoConfianza
     ): ResultadoSincronizacion {
-        val indicePrevio = db.obtenerMapaArchivosPorCarpetaYPeer(carpeta.id, peer.idDispositivo)
+        val indicePrevio = db.obtenerMapaArchivosPorCarpetaYPeer(carpeta.id, servidor.idDispositivo)
         val pendientes = archivosLocales.filter { local ->
             val reg = indicePrevio[local.rutaRelativa]
             reg == null ||
@@ -229,20 +365,21 @@ object MotorSincronizacion {
         for (archivo in pendientes) {
             val previo = indicePrevio[archivo.rutaRelativa]
             try {
-                ClienteSyncLan.subirArchivo(
+                ClienteSyncLan.subirArchivoAServidor(
                     context = context,
-                    peer = peer,
+                    servidor = servidor,
                     carpetaRemota = carpeta.carpetaRemota,
                     rutaRelativa = archivo.rutaRelativa,
                     mimeType = archivo.mimeType,
                     tamano = archivo.tamano,
-                    abrirEntrada = { context.contentResolver.openInputStream(archivo.uriDocumento) }
+                    ultimaModificacion = archivo.ultimaModificacion,
+                    abrirEntrada = { ExploradorSaf.abrirEntradaArchivo(context, archivo) }
                 )
 
                 db.guardarRegistroArchivo(
                     RegistroArchivo(
                         carpetaId = carpeta.id,
-                        idDispositivoDestino = peer.idDispositivo,
+                        idDispositivoDestino = servidor.idDispositivo,
                         uriDocumento = archivo.uriDocumento.toString(),
                         rutaRelativa = archivo.rutaRelativa,
                         nombre = archivo.nombre,
@@ -252,12 +389,11 @@ object MotorSincronizacion {
                         estado = "OK"
                     )
                 )
-                db.marcarUltimaConexionDispositivo(peer.idDispositivo)
+                db.marcarUltimaConexionDispositivo(servidor.idDispositivo)
                 if (previo == null) subidos++ else actualizados++
             } catch (e: Exception) {
                 errores++
-                db.registrarEvento("ERROR", "Archivo '${archivo.nombre}' → ${peer.nombre}: ${e.message ?: "fallo"}")
-                // Si el peer no responde por red, evitar reintentar todos los demás archivos de golpe
+                db.registrarEvento("ERROR", "Archivo '${archivo.nombre}' → ${servidor.nombre}: ${e.message ?: "fallo"}")
                 if (e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.NoRouteToHostException) {
                     break
                 }
@@ -270,6 +406,29 @@ object MotorSincronizacion {
             omitidos = archivosLocales.size - pendientes.size,
             errores = errores
         )
+    }
+
+    private fun listarArchivosServidorParaCliente(
+        context: Context,
+        nombreCliente: String,
+        carpetaRemota: String
+    ): List<ArchivoLocalSaf> {
+        val prefs = PreferenciasSeguras(context)
+        val uriRecepcion = prefs.uriCarpetaRecepcion
+        if (uriRecepcion.isNotBlank()) {
+            try {
+                val treeUri = Uri.parse(uriRecepcion)
+                val clienteSeg = ProtocoloLan.sanitizarSegmento(nombreCliente)
+                val carpetaSeg = ProtocoloLan.sanitizarSegmento(carpetaRemota)
+                val todos = ExploradorSaf.listarArchivos(context, treeUri, true)
+                val prefijo = "$clienteSeg/$carpetaSeg/"
+                return todos.filter { it.rutaRelativa.startsWith(prefijo) }
+                    .map { it.copy(rutaRelativa = it.rutaRelativa.removePrefix(prefijo)) }
+            } catch (_: Exception) {
+            }
+        }
+        val dir = ServidorSyncLan.obtenerDirectorioRecepcionLocal(context, nombreCliente, carpetaRemota)
+        return ExploradorSaf.listarArchivosEnDirectorio(dir, true)
     }
 
     private fun comprobarRestricciones(

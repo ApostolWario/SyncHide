@@ -32,19 +32,23 @@ import android.widget.TextView
 import android.widget.Toast
 import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.datos.CarpetaSincronizacion
+import com.ea.synchide.datos.DireccionSync
 import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.DispositivoDescubierto
 import com.ea.synchide.datos.EstiloWidget
 import com.ea.synchide.datos.ModoProgramacion
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.ResultadoSincronizacion
+import com.ea.synchide.datos.RolRemoto
 import com.ea.synchide.datos.SesionBloqueo
+import com.ea.synchide.red.ActividadExploradorRemoto
 import com.ea.synchide.red.ClienteSyncLan
 import com.ea.synchide.red.DescubridorLan
 import com.ea.synchide.red.GestorVinculacion
 import com.ea.synchide.red.ProtocoloLan
 import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
+import com.ea.synchide.seguridad.GestorPermisosAlmacenamiento
 import com.ea.synchide.seguridad.GestorVisibilidad
 import com.ea.synchide.sincronizacion.ExploradorSaf
 import com.ea.synchide.sincronizacion.MotorSincronizacion
@@ -91,6 +95,8 @@ class ActividadPrincipal : Activity() {
     private lateinit var progresoSync: ProgressBar
     private lateinit var btnSincronizarTodo: Button
     private lateinit var btnAnadirCarpeta: Button
+    private lateinit var tarjetaPermisoAlmacenamiento: LinearLayout
+    private lateinit var btnConcederPermisoAlmacenamiento: Button
     private lateinit var txtSinCarpetas: TextView
     private lateinit var contenedorCarpetas: LinearLayout
 
@@ -203,6 +209,7 @@ class ActividadPrincipal : Activity() {
 
     override fun onResume() {
         super.onResume()
+        SesionBloqueo.finalizarFlujoExterno()
         if (requiereDesbloqueoPin()) {
             lanzarPantallaDesbloqueo()
             return
@@ -296,6 +303,8 @@ class ActividadPrincipal : Activity() {
         progresoSync = findViewById(R.id.progresoSync)
         btnSincronizarTodo = findViewById(R.id.btnSincronizarTodo)
         btnAnadirCarpeta = findViewById(R.id.btnAnadirCarpeta)
+        tarjetaPermisoAlmacenamiento = findViewById(R.id.tarjetaPermisoAlmacenamiento)
+        btnConcederPermisoAlmacenamiento = findViewById(R.id.btnConcederPermisoAlmacenamiento)
         txtSinCarpetas = findViewById(R.id.txtSinCarpetas)
         contenedorCarpetas = findViewById(R.id.contenedorCarpetas)
 
@@ -379,6 +388,10 @@ class ActividadPrincipal : Activity() {
 
         // --- Carpetas ---
         btnAnadirCarpeta.setOnClickListener { abrirSelectorCarpeta(REQ_SELECCIONAR_CARPETA, escritura = false) }
+
+        btnConcederPermisoAlmacenamiento.setOnClickListener {
+            GestorPermisosAlmacenamiento.solicitarPermisoCompleto(this)
+        }
 
         btnSincronizarTodo.setOnClickListener {
             ejecutarSyncEnFondo {
@@ -580,12 +593,22 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun refrescarCarpetas() {
-        val peersActivos = db.listarDispositivosConfianzaActivos()
-        val enLinea = peersActivos.count { GestorVinculacion.estaEnLinea(it.idDispositivo) }
+        val tienePermiso = GestorPermisosAlmacenamiento.tienePermisoCompleto(this)
+        tarjetaPermisoAlmacenamiento.visibility = if (tienePermiso) View.GONE else View.VISIBLE
+
+        val servidores = db.listarServidoresActivos()
+        val clientes = db.listarClientesActivos()
+        val enLineaSrv = servidores.count { GestorVinculacion.estaEnLinea(it.idDispositivo) }
+        val enLineaCli = clientes.count { GestorVinculacion.estaEnLinea(it.idDispositivo) }
         txtResumenRed.text = when {
-            peersActivos.isEmpty() -> "Red Wi-Fi: sin dispositivos vinculados (ve a Red Wi-Fi)"
-            enLinea > 0 -> "Red Wi-Fi: ${peersActivos.size} de confianza ($enLinea en línea)"
-            else -> "Red Wi-Fi: ${peersActivos.size} dispositivo(s) de confianza"
+            servidores.isEmpty() && clientes.isEmpty() ->
+                "Red Wi-Fi: sin dispositivos vinculados (ve a Red Wi-Fi)"
+            servidores.isNotEmpty() && clientes.isEmpty() ->
+                "Modo Cliente → ${servidores.size} Servidor(es) ($enLineaSrv en línea)"
+            clientes.isNotEmpty() && servidores.isEmpty() ->
+                "Modo Servidor ← ${clientes.size} Cliente(s) ($enLineaCli en línea)"
+            else ->
+                "Red Wi-Fi: ${servidores.size} Servidor(es) · ${clientes.size} Cliente(s)"
         }
 
         val ultima = prefs.ultimaSyncGlobal
@@ -616,7 +639,7 @@ class ActividadPrincipal : Activity() {
         val btnQuitar = vista.findViewById<Button>(R.id.btnQuitarCarpeta)
 
         txtNombre.text = carpeta.nombreMostrar
-        txtDestino.text = "Destino en receptor: /${prefs.nombreDispositivoLocal}/${carpeta.carpetaRemota}"
+        txtDestino.text = "Modo: ${carpeta.direccionSync.etiqueta} · /${prefs.nombreDispositivoLocal}/${carpeta.carpetaRemota}"
         val fechaTxt = if (carpeta.ultimaSincronizacion > 0L) {
             " · ${formatearFecha(carpeta.ultimaSincronizacion)}"
         } else {
@@ -799,14 +822,31 @@ class ActividadPrincipal : Activity() {
 
     private fun vincularItemConfianza(vista: View, peer: DispositivoConfianza) {
         val txtNombre = vista.findViewById<TextView>(R.id.txtNombreConfianza)
+        val txtRol = vista.findViewById<TextView>(R.id.txtRolConfianza)
         val txtDetalle = vista.findViewById<TextView>(R.id.txtDetalleConfianza)
         val swActivo = vista.findViewById<Switch>(R.id.swDispositivoActivo)
+        val btnExplorar = vista.findViewById<Button>(R.id.btnExplorarCliente)
         val btnProbar = vista.findViewById<Button>(R.id.btnProbarDispositivo)
         val btnRevocar = vista.findViewById<Button>(R.id.btnRevocarDispositivo)
 
         val enLinea = GestorVinculacion.estaEnLinea(peer.idDispositivo)
         val etiquetaLinea = if (enLinea) "● En línea" else "○ Sin detectar ahora"
         txtNombre.text = "${peer.nombre}  $etiquetaLinea"
+
+        if (peer.rolRemoto == RolRemoto.CLIENTE) {
+            val carpetaCliente = ProtocoloLan.sanitizarSegmento(peer.nombre)
+            txtRol.text = "CLIENTE vinculado · Este teléfono es SERVIDOR (carpeta: /$carpetaCliente)"
+            btnExplorar.visibility = View.VISIBLE
+            btnExplorar.setOnClickListener {
+                val intent = Intent(this, ActividadExploradorRemoto::class.java).apply {
+                    putExtra(ActividadExploradorRemoto.EXTRA_ID_CLIENTE, peer.idDispositivo)
+                }
+                startActivity(intent)
+            }
+        } else {
+            txtRol.text = "SERVIDOR vinculado · Este teléfono es CLIENTE"
+            btnExplorar.visibility = View.GONE
+        }
 
         val ultimaTxt = if (peer.ultimaConexion > 0L) {
             " · Última: ${formatearFecha(peer.ultimaConexion)}"
@@ -998,14 +1038,21 @@ class ActividadPrincipal : Activity() {
 
                 val nombre = ExploradorSaf.obtenerNombreCarpeta(this, treeUri)
                 val remota = ExploradorSaf.sugerirNombreRemoto(nombre)
+                val rutaRel = ExploradorSaf.extraerRutaRelativaSiExiste(treeUri.toString())
+                val identificador = if (rutaRel != null && GestorPermisosAlmacenamiento.tienePermisoCompleto(this)) {
+                    ExploradorSaf.crearIdentificadorRutaLocal(rutaRel)
+                } else {
+                    treeUri.toString()
+                }
                 db.insertarOActualizarCarpeta(
                     CarpetaSincronizacion(
-                        uriArbol = treeUri.toString(),
+                        uriArbol = identificador,
                         nombreMostrar = nombre,
                         carpetaRemota = remota,
                         incluirSubcarpetas = true,
                         modoCaliente = true,
-                        activa = true
+                        activa = true,
+                        direccionSync = DireccionSync.CLIENTE_A_SERVIDOR
                     )
                 )
                 db.registrarEvento("CARPETA", "Carpeta añadida: $nombre → /$remota")
@@ -1057,6 +1104,8 @@ class ActividadPrincipal : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_NOTIFICACIONES) {
             iniciarServicioMonitorConfirmado()
+        } else if (requestCode == GestorPermisosAlmacenamiento.REQ_PERMISOS_ALMACENAMIENTO) {
+            refrescarCarpetas()
         }
     }
 

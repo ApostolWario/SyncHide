@@ -6,8 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
- * Base de datos SQLite local para carpetas configuradas, dispositivos SyncHide de confianza,
- * índice de archivos sincronizados por dispositivo e historial de eventos.
+ * Base de datos SQLite local (v3) para carpetas configuradas (con dirección de sync),
+ * dispositivos SyncHide de confianza (con rol Cliente/Servidor), índice de archivos e historial.
  */
 class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -34,6 +34,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
                 incluir_subcarpetas INTEGER NOT NULL DEFAULT 1,
                 modo_caliente INTEGER NOT NULL DEFAULT 1,
                 activa INTEGER NOT NULL DEFAULT 1,
+                direccion_sync TEXT NOT NULL DEFAULT 'CLIENTE_A_SERVIDOR',
                 ultima_sincronizacion INTEGER NOT NULL DEFAULT 0,
                 archivos_subidos INTEGER NOT NULL DEFAULT 0,
                 estado_ultimo TEXT NOT NULL DEFAULT 'Sin sincronizar'
@@ -64,6 +65,16 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             crearTablaDispositivos(db)
             crearTablaArchivosV2(db)
         }
+        if (oldVersion < 3) {
+            try {
+                db.execSQL("ALTER TABLE dispositivos_confianza ADD COLUMN rol_remoto TEXT NOT NULL DEFAULT 'SERVIDOR'")
+            } catch (_: Exception) {
+            }
+            try {
+                db.execSQL("ALTER TABLE carpetas ADD COLUMN direccion_sync TEXT NOT NULL DEFAULT 'CLIENTE_A_SERVIDOR'")
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun crearTablaDispositivos(db: SQLiteDatabase) {
@@ -76,6 +87,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
                 ultima_ip TEXT NOT NULL,
                 puerto INTEGER NOT NULL,
                 clave_cifrada TEXT NOT NULL,
+                rol_remoto TEXT NOT NULL DEFAULT 'SERVIDOR',
                 activo INTEGER NOT NULL DEFAULT 1,
                 fecha_vinculacion INTEGER NOT NULL DEFAULT 0,
                 ultima_conexion INTEGER NOT NULL DEFAULT 0
@@ -117,6 +129,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             put("ultima_ip", dispositivo.ultimaIp)
             put("puerto", dispositivo.puerto)
             put("clave_cifrada", prefs.cifrarSecreto(dispositivo.claveCompartidaBase64))
+            put("rol_remoto", dispositivo.rolRemoto.codigo)
             put("activo", if (dispositivo.activo) 1 else 0)
             put("fecha_vinculacion", dispositivo.fechaVinculacion)
             put("ultima_conexion", dispositivo.ultimaConexion)
@@ -162,6 +175,14 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
         return lista
     }
 
+    fun listarServidoresActivos(): List<DispositivoConfianza> {
+        return listarDispositivosConfianza().filter { it.activo && it.rolRemoto == RolRemoto.SERVIDOR }
+    }
+
+    fun listarClientesActivos(): List<DispositivoConfianza> {
+        return listarDispositivosConfianza().filter { it.activo && it.rolRemoto == RolRemoto.CLIENTE }
+    }
+
     fun listarDispositivosConfianzaActivos(): List<DispositivoConfianza> {
         return listarDispositivosConfianza().filter { it.activo }
     }
@@ -188,8 +209,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     }
 
     fun revocarDispositivo(id: Long) {
-        val lista = listarDispositivosConfianza()
-        val objetivo = lista.firstOrNull { it.id == id }
+        val objetivo = listarDispositivosConfianza().firstOrNull { it.id == id }
         writableDatabase.delete("dispositivos_confianza", "id = ?", arrayOf(id.toString()))
         if (objetivo != null) {
             writableDatabase.delete(
@@ -212,6 +232,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             put("incluir_subcarpetas", if (carpeta.incluirSubcarpetas) 1 else 0)
             put("modo_caliente", if (carpeta.modoCaliente) 1 else 0)
             put("activa", if (carpeta.activa) 1 else 0)
+            put("direccion_sync", carpeta.direccionSync.codigo)
             put("ultima_sincronizacion", carpeta.ultimaSincronizacion)
             put("archivos_subidos", carpeta.archivosSubidos)
             put("estado_ultimo", carpeta.estadoUltimo)
@@ -254,6 +275,21 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
         return null
     }
 
+    fun obtenerCarpetaPorNombreRemoto(carpetaRemota: String): CarpetaSincronizacion? {
+        readableDatabase.query(
+            "carpetas",
+            null,
+            "carpeta_remota = ?",
+            arrayOf(carpetaRemota),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            if (cursor.moveToFirst()) return leerCarpeta(cursor)
+        }
+        return null
+    }
+
     fun listarCarpetas(): List<CarpetaSincronizacion> {
         val lista = mutableListOf<CarpetaSincronizacion>()
         readableDatabase.query(
@@ -275,7 +311,10 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     fun listarCarpetasActivas(): List<CarpetaSincronizacion> = listarCarpetas().filter { it.activa }
 
     fun listarCarpetasCalientes(): List<CarpetaSincronizacion> =
-        listarCarpetas().filter { it.activa && it.modoCaliente }
+        listarCarpetas().filter {
+            it.activa && it.modoCaliente &&
+                (it.direccionSync == DireccionSync.CLIENTE_A_SERVIDOR || it.direccionSync == DireccionSync.BIDIRECCIONAL)
+        }
 
     fun actualizarOpcionesCarpeta(
         id: Long,
@@ -289,6 +328,13 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             put("modo_caliente", if (modoCaliente) 1 else 0)
             put("incluir_subcarpetas", if (incluirSubcarpetas) 1 else 0)
             put("carpeta_remota", carpetaRemota)
+        }
+        writableDatabase.update("carpetas", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun actualizarDireccionSyncCarpeta(id: Long, direccion: DireccionSync) {
+        val cv = ContentValues().apply {
+            put("direccion_sync", direccion.codigo)
         }
         writableDatabase.update("carpetas", cv, "id = ?", arrayOf(id.toString()))
     }
@@ -426,6 +472,8 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
 
     private fun leerDispositivo(c: android.database.Cursor): DispositivoConfianza {
         val claveDescifrada = prefs.descifrarSecreto(c.getString(c.getColumnIndexOrThrow("clave_cifrada"))) ?: ""
+        val idxRol = c.getColumnIndex("rol_remoto")
+        val rol = if (idxRol >= 0) RolRemoto.desdeCodigo(c.getString(idxRol)) else RolRemoto.SERVIDOR
         return DispositivoConfianza(
             id = c.getLong(c.getColumnIndexOrThrow("id")),
             idDispositivo = c.getString(c.getColumnIndexOrThrow("id_dispositivo")),
@@ -433,6 +481,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             ultimaIp = c.getString(c.getColumnIndexOrThrow("ultima_ip")),
             puerto = c.getInt(c.getColumnIndexOrThrow("puerto")),
             claveCompartidaBase64 = claveDescifrada,
+            rolRemoto = rol,
             activo = c.getInt(c.getColumnIndexOrThrow("activo")) == 1,
             fechaVinculacion = c.getLong(c.getColumnIndexOrThrow("fecha_vinculacion")),
             ultimaConexion = c.getLong(c.getColumnIndexOrThrow("ultima_conexion"))
@@ -440,6 +489,8 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
     }
 
     private fun leerCarpeta(c: android.database.Cursor): CarpetaSincronizacion {
+        val idxDir = c.getColumnIndex("direccion_sync")
+        val dir = if (idxDir >= 0) DireccionSync.desdeCodigo(c.getString(idxDir)) else DireccionSync.CLIENTE_A_SERVIDOR
         return CarpetaSincronizacion(
             id = c.getLong(c.getColumnIndexOrThrow("id")),
             uriArbol = c.getString(c.getColumnIndexOrThrow("uri_arbol")),
@@ -448,6 +499,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             incluirSubcarpetas = c.getInt(c.getColumnIndexOrThrow("incluir_subcarpetas")) == 1,
             modoCaliente = c.getInt(c.getColumnIndexOrThrow("modo_caliente")) == 1,
             activa = c.getInt(c.getColumnIndexOrThrow("activa")) == 1,
+            direccionSync = dir,
             ultimaSincronizacion = c.getLong(c.getColumnIndexOrThrow("ultima_sincronizacion")),
             archivosSubidos = c.getInt(c.getColumnIndexOrThrow("archivos_subidos")),
             estadoUltimo = c.getString(c.getColumnIndexOrThrow("estado_ultimo"))
@@ -456,7 +508,7 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val NOMBRE_BD = "synchide.db"
-        private const val VERSION_BD = 2
+        private const val VERSION_BD = 3
 
         @Volatile
         private var instancia: BaseDatosSync? = null

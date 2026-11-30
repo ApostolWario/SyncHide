@@ -17,5 +17,5 @@
     <string name="tab_red">Red Wi-Fi</string>
     <string name="tab_seguridad">Oculto</string>
 
-    <string name="ayuda_vinculacion_wifi">Cómo vincular dos dispositivos SyncHide:\n1. Conecta ambos teléfonos a la misma red Wi-Fi.\n2. En el dispositivo receptor, pulsa «Generar código de vinculación» (6 dígitos, válido 3 min).\n3. En el otro teléfono, pulsa «Buscar en Wi-Fi», toca «Vincular» e introduce el código de 6 dígitos.\n4. Se intercambia una clave única AES-256 cifrada y queda establecida la relación de confianza.</string>
+    <string name="ayuda_vinculacion_wifi">Roles y vinculación en red Wi-Fi:\n1. Quien genera el código de 6 dígitos actúa como SERVIDOR y crea automáticamente una carpeta con el nombre del cliente.\n2. Quien introduce el código actúa como CLIENTE (por defecto sincroniza en caliente hacia el servidor).\n3. Concede permiso de almacenamiento en el cliente para que el servidor pueda explorar sus carpetas, ver fotos/vídeos en streaming con miniaturas y cambiar carpetas o dirección (Servidor→Cliente / Bidireccional).</string>
 </resources>

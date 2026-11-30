@@ -1,8 +1,41 @@
 package com.ea.synchide.datos
 
 /**
- * Carpeta local seleccionada mediante Storage Access Framework (SAF)
- * para sincronizar con dispositivos SyncHide de confianza en la red Wi-Fi.
+ * Rol del dispositivo remoto dentro de la relación de confianza:
+ * - Si este dispositivo generó el código (es Servidor), el remoto es CLIENTE.
+ * - Si este dispositivo introdujo el código (es Cliente), el remoto es SERVIDOR.
+ */
+enum class RolRemoto(val codigo: String, val etiqueta: String) {
+    CLIENTE("CLIENTE", "Cliente"),
+    SERVIDOR("SERVIDOR", "Servidor");
+
+    companion object {
+        fun desdeCodigo(codigo: String?): RolRemoto {
+            return entries.firstOrNull { it.codigo == codigo } ?: SERVIDOR
+        }
+    }
+}
+
+/**
+ * Dirección de sincronización de una carpeta.
+ * Por defecto en el Cliente es CLIENTE_A_SERVIDOR; SERVIDOR_A_CLIENTE y BIDIRECCIONAL
+ * solo pueden establecerse desde el Servidor.
+ */
+enum class DireccionSync(val codigo: String, val etiqueta: String) {
+    CLIENTE_A_SERVIDOR("CLIENTE_A_SERVIDOR", "Cliente → Servidor (caliente)"),
+    SERVIDOR_A_CLIENTE("SERVIDOR_A_CLIENTE", "Servidor → Cliente"),
+    BIDIRECCIONAL("BIDIRECCIONAL", "Bidireccional");
+
+    companion object {
+        fun desdeCodigo(codigo: String?): DireccionSync {
+            return entries.firstOrNull { it.codigo == codigo } ?: CLIENTE_A_SERVIDOR
+        }
+    }
+}
+
+/**
+ * Carpeta local configurada para sincronizar.
+ * [uriArbol] puede ser un URI SAF (content://...) o una ruta local directa (path:DCIM/Camera).
  */
 data class CarpetaSincronizacion(
     val id: Long = 0L,
@@ -12,13 +45,14 @@ data class CarpetaSincronizacion(
     val incluirSubcarpetas: Boolean = true,
     val modoCaliente: Boolean = true,
     val activa: Boolean = true,
+    val direccionSync: DireccionSync = DireccionSync.CLIENTE_A_SERVIDOR,
     val ultimaSincronizacion: Long = 0L,
     val archivosSubidos: Int = 0,
     val estadoUltimo: String = "Sin sincronizar"
 )
 
 /**
- * Dispositivo SyncHide descubierto en la red local Wi-Fi (aún no vinculado o ya conocido).
+ * Dispositivo SyncHide descubierto en la red local Wi-Fi.
  */
 data class DispositivoDescubierto(
     val idDispositivo: String,
@@ -30,7 +64,6 @@ data class DispositivoDescubierto(
 
 /**
  * Dispositivo SyncHide con relación de confianza establecida mediante vinculación.
- * La clave compartida se almacena cifrada con Android Keystore.
  */
 data class DispositivoConfianza(
     val id: Long = 0L,
@@ -39,13 +72,46 @@ data class DispositivoConfianza(
     val ultimaIp: String,
     val puerto: Int,
     val claveCompartidaBase64: String,
+    val rolRemoto: RolRemoto = RolRemoto.SERVIDOR,
     val activo: Boolean = true,
     val fechaVinculacion: Long = System.currentTimeMillis(),
     val ultimaConexion: Long = 0L
 )
 
 /**
- * Estado persistido de cada archivo sincronizado hacia un dispositivo de confianza concreto.
+ * Elemento de un directorio remoto explorado desde el Servidor en un Cliente vinculado.
+ */
+data class EntradaRemota(
+    val nombre: String,
+    val rutaRelativa: String,
+    val esDirectorio: Boolean,
+    val tamano: Long,
+    val ultimaModificacion: Long,
+    val mimeType: String,
+    val estaSincronizada: Boolean = false
+) {
+    val esImagen: Boolean get() = !esDirectorio && mimeType.startsWith("image/")
+    val esVideo: Boolean get() = !esDirectorio && mimeType.startsWith("video/")
+    val esMultimedia: Boolean get() = esImagen || esVideo
+}
+
+/**
+ * Resumen de una carpeta sincronizada en un Cliente, consultada y gestionada por el Servidor.
+ */
+data class CarpetaRemotaCliente(
+    val id: Long,
+    val rutaLocal: String,
+    val nombreMostrar: String,
+    val carpetaRemota: String,
+    val direccionSync: DireccionSync,
+    val modoCaliente: Boolean,
+    val activa: Boolean,
+    val archivosSubidos: Int,
+    val estadoUltimo: String
+)
+
+/**
+ * Estado persistido de cada archivo sincronizado hacia/desde un dispositivo de confianza.
  */
 data class RegistroArchivo(
     val id: Long = 0L,

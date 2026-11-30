@@ -2,20 +2,44 @@ package com.ea.synchide.red
 
 import android.content.Context
 import com.ea.synchide.datos.BaseDatosSync
+import com.ea.synchide.datos.CarpetaRemotaCliente
+import com.ea.synchide.datos.DireccionSync
 import com.ea.synchide.datos.DispositivoConfianza
+import com.ea.synchide.datos.EntradaRemota
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.datos.RolRemoto
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * Cliente TCP local para establecer la relación de confianza mediante código de 6 dígitos,
- * comprobar disponibilidad (PING) y transferir archivos cifrados AES-256-GCM hacia otro SyncHide.
+ * Información de archivo remoto para streaming HTTP por rangos.
+ */
+data class InfoArchivoRemoto(
+    val nombre: String,
+    val tamano: Long,
+    val ultimaModificacion: Long,
+    val mimeType: String
+)
+
+data class RespuestaDirectorioRemoto(
+    val rutaActual: String,
+    val estaSincronizadaActual: Boolean,
+    val entradas: List<EntradaRemota>
+)
+
+/**
+ * Cliente TCP local cifrado para:
+ * - Vincular como Cliente con un Servidor (PAIR)
+ * - Enviar archivos Cliente→Servidor (UPLOAD_FILE) y Servidor→Cliente (PUSH_FILE_TO_CLIENT)
+ * - Gestionar carpetas remotas del Cliente desde el Servidor
+ * - Explorar directorios, obtener miniaturas y hacer streaming por rangos de fotos/vídeos.
  */
 object ClienteSyncLan {
 
@@ -23,8 +47,7 @@ object ClienteSyncLan {
     private const val TIMEOUT_LECTURA_MS = 60_000
 
     /**
-     * Inicia la vinculación con otro dispositivo SyncHide usando el código de 6 dígitos mostrado en pantalla.
-     * Al completar el apretón de manos, guarda la relación de confianza con clave compartida AES-256.
+     * Quien introduce el código adopta el rol CLIENTE y guarda al dispositivo remoto como SERVIDOR.
      */
     fun vincularConDispositivo(
         context: Context,
@@ -73,7 +96,7 @@ object ClienteSyncLan {
             }
 
             val idRemoto = respuesta.getString("idDispositivo")
-            val nombreRemoto = respuesta.optString("nombre", "SyncHide")
+            val nombreRemoto = respuesta.optString("nombre", "Servidor SyncHide")
             val puertoRemoto = respuesta.optInt("puerto", puerto)
             val claveCifrada = CriptoLan.decodificarBase64(respuesta.getString("claveCompartidaCifrada"))
             val claveCompartidaBytes = CriptoLan.descifrarBloqueGcm(claveTemporal, claveCifrada)
@@ -85,6 +108,7 @@ object ClienteSyncLan {
                 ultimaIp = ip.trim(),
                 puerto = puertoRemoto,
                 claveCompartidaBase64 = claveCompartidaB64,
+                rolRemoto = RolRemoto.SERVIDOR,
                 activo = true,
                 fechaVinculacion = System.currentTimeMillis(),
                 ultimaConexion = System.currentTimeMillis()
@@ -92,66 +116,85 @@ object ClienteSyncLan {
             BaseDatosSync.obtener(context).guardarDispositivoConfianza(dispositivo)
             BaseDatosSync.obtener(context).registrarEvento(
                 "RED",
-                "Vinculado con $nombreRemoto (${ip.trim()}:$puertoRemoto)."
+                "Vinculado como Cliente con el Servidor «$nombreRemoto» (${ip.trim()}:$puertoRemoto)."
             )
             return dispositivo
         }
     }
 
-    /**
-     * Comprueba conectividad y validez de la relación de confianza con un dispositivo vinculado.
-     */
     fun probarConexion(context: Context, peer: DispositivoConfianza): String {
-        val prefs = PreferenciasSeguras(context)
-        val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
-        val ts = System.currentTimeMillis()
-        val nonce = CriptoLan.codificarBase64(CriptoLan.generarBytesAleatorios(12))
-        val firma = CriptoLan.calcularHmac(claveBytes, "PING|${prefs.idDispositivoLocal}|$ts|$nonce|")
-
-        val puertoLocal = if (ServidorSyncLan.puertoActivo > 0) ServidorSyncLan.puertoActivo else prefs.puertoServidorLan
-
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(peer.ultimaIp, peer.puerto), TIMEOUT_CONEXION_MS)
-            socket.soTimeout = 15_000
-
-            val salida = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-            val entrada = DataInputStream(BufferedInputStream(socket.getInputStream()))
-
-            ProtocoloLan.escribirJson(
-                salida,
-                JSONObject().apply {
-                    put("accion", "PING")
-                    put("idDispositivo", prefs.idDispositivoLocal)
-                    put("nombre", prefs.nombreDispositivoLocal)
-                    put("puerto", puertoLocal)
-                    put("timestamp", ts)
-                    put("nonce", nonce)
-                    put("firma", firma)
-                }
-            )
-
-            val resp = ProtocoloLan.leerJson(entrada)
-            if (resp.optString("estado") != "PONG") {
-                throw IllegalStateException(resp.optString("mensaje", "El dispositivo rechazó la conexión."))
-            }
-            val nombre = resp.optString("nombre", peer.nombre)
-            val db = BaseDatosSync.obtener(context)
-            db.actualizarDireccionDispositivo(peer.idDispositivo, peer.ultimaIp, peer.puerto, nombre)
-            db.marcarUltimaConexionDispositivo(peer.idDispositivo)
-            return "Conectado con $nombre (${peer.ultimaIp})"
+        val resp = ejecutarSolicitudJson(context, peer, "PING", "")
+        if (resp.optString("estado") != "PONG") {
+            throw IllegalStateException(resp.optString("mensaje", "El dispositivo rechazó la conexión."))
         }
+        val nombre = resp.optString("nombre", peer.nombre)
+        val db = BaseDatosSync.obtener(context)
+        db.actualizarDireccionDispositivo(peer.idDispositivo, peer.ultimaIp, peer.puerto, nombre)
+        db.marcarUltimaConexionDispositivo(peer.idDispositivo)
+        return "Conectado con $nombre (${peer.rolRemoto.etiqueta} · ${peer.ultimaIp})"
     }
 
     /**
-     * Envía un archivo cifrado (AES-256-GCM por bloques) a un dispositivo SyncHide de confianza.
+     * Envía un archivo desde el Cliente hacia el Servidor (UPLOAD_FILE).
      */
-    fun subirArchivo(
+    fun subirArchivoAServidor(
         context: Context,
-        peer: DispositivoConfianza,
+        servidor: DispositivoConfianza,
         carpetaRemota: String,
         rutaRelativa: String,
         mimeType: String,
         tamano: Long,
+        ultimaModificacion: Long,
+        abrirEntrada: () -> InputStream?
+    ) {
+        enviarArchivoGenerico(
+            context = context,
+            peer = servidor,
+            accion = "UPLOAD_FILE",
+            carpetaRemota = carpetaRemota,
+            rutaRelativa = rutaRelativa,
+            mimeType = mimeType,
+            tamano = tamano,
+            ultimaModificacion = ultimaModificacion,
+            abrirEntrada = abrirEntrada
+        )
+    }
+
+    /**
+     * Envía un archivo desde el Servidor hacia un Cliente (PUSH_FILE_TO_CLIENT).
+     */
+    fun enviarArchivoACliente(
+        context: Context,
+        cliente: DispositivoConfianza,
+        carpetaRemota: String,
+        rutaRelativa: String,
+        mimeType: String,
+        tamano: Long,
+        ultimaModificacion: Long,
+        abrirEntrada: () -> InputStream?
+    ) {
+        enviarArchivoGenerico(
+            context = context,
+            peer = cliente,
+            accion = "PUSH_FILE_TO_CLIENT",
+            carpetaRemota = carpetaRemota,
+            rutaRelativa = rutaRelativa,
+            mimeType = mimeType,
+            tamano = tamano,
+            ultimaModificacion = ultimaModificacion,
+            abrirEntrada = abrirEntrada
+        )
+    }
+
+    private fun enviarArchivoGenerico(
+        context: Context,
+        peer: DispositivoConfianza,
+        accion: String,
+        carpetaRemota: String,
+        rutaRelativa: String,
+        mimeType: String,
+        tamano: Long,
+        ultimaModificacion: Long,
         abrirEntrada: () -> InputStream?
     ) {
         val prefs = PreferenciasSeguras(context)
@@ -159,7 +202,7 @@ object ClienteSyncLan {
         val ts = System.currentTimeMillis()
         val nonce = CriptoLan.codificarBase64(CriptoLan.generarBytesAleatorios(12))
         val extra = "$carpetaRemota|$rutaRelativa|$tamano"
-        val firma = CriptoLan.calcularHmac(claveBytes, "UPLOAD_FILE|${prefs.idDispositivoLocal}|$ts|$nonce|$extra")
+        val firma = CriptoLan.calcularHmac(claveBytes, "$accion|${prefs.idDispositivoLocal}|$ts|$nonce|$extra")
         val puertoLocal = if (ServidorSyncLan.puertoActivo > 0) ServidorSyncLan.puertoActivo else prefs.puertoServidorLan
 
         val flujoLocal = abrirEntrada()
@@ -176,7 +219,7 @@ object ClienteSyncLan {
                 ProtocoloLan.escribirJson(
                     salida,
                     JSONObject().apply {
-                        put("accion", "UPLOAD_FILE")
+                        put("accion", accion)
                         put("idDispositivo", prefs.idDispositivoLocal)
                         put("nombre", prefs.nombreDispositivoLocal)
                         put("puerto", puertoLocal)
@@ -184,6 +227,7 @@ object ClienteSyncLan {
                         put("rutaRelativa", rutaRelativa)
                         put("mimeType", mimeType)
                         put("tamano", tamano)
+                        put("ultimaModificacion", ultimaModificacion)
                         put("timestamp", ts)
                         put("nonce", nonce)
                         put("firma", firma)
@@ -192,7 +236,7 @@ object ClienteSyncLan {
 
                 val respReady = ProtocoloLan.leerJson(entrada)
                 if (respReady.optString("estado") != "READY") {
-                    throw IllegalStateException(respReady.optString("mensaje", "El receptor rechazó el archivo."))
+                    throw IllegalStateException(respReady.optString("mensaje", "El destino rechazó el archivo."))
                 }
 
                 CriptoLan.enviarFlujoCifrado(salida, input, claveBytes)
@@ -202,6 +246,255 @@ object ClienteSyncLan {
                     throw IllegalStateException(respFinal.optString("mensaje", "Error confirmando la recepción."))
                 }
             }
+        }
+    }
+
+    // --- Exploración y gestión remota del Cliente desde el Servidor ---
+
+    fun listarDirectorioRemoto(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String
+    ): RespuestaDirectorioRemoto {
+        val resp = ejecutarSolicitudJson(context, cliente, "LIST_DIR", rutaRelativa) {
+            put("rutaRelativa", rutaRelativa)
+        }
+        if (resp.optString("estado") != "DIR_OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo listar el directorio remoto."))
+        }
+        val arr = resp.optJSONArray("entradas")
+        val lista = mutableListOf<EntradaRemota>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                lista.add(
+                    EntradaRemota(
+                        nombre = o.getString("nombre"),
+                        rutaRelativa = o.getString("rutaRelativa"),
+                        esDirectorio = o.optBoolean("esDirectorio", false),
+                        tamano = o.optLong("tamano", 0L),
+                        ultimaModificacion = o.optLong("ultimaModificacion", 0L),
+                        mimeType = o.optString("mimeType", "application/octet-stream"),
+                        estaSincronizada = o.optBoolean("estaSincronizada", false)
+                    )
+                )
+            }
+        }
+        return RespuestaDirectorioRemoto(
+            rutaActual = resp.optString("rutaActual", rutaRelativa),
+            estaSincronizadaActual = resp.optBoolean("estaSincronizadaActual", false),
+            entradas = lista
+        )
+    }
+
+    fun listarCarpetasSyncDeCliente(
+        context: Context,
+        cliente: DispositivoConfianza
+    ): List<CarpetaRemotaCliente> {
+        val resp = ejecutarSolicitudJson(context, cliente, "LIST_SYNC_FOLDERS", "")
+        if (resp.optString("estado") != "FOLDERS_OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudieron consultar las carpetas del cliente."))
+        }
+        val arr = resp.optJSONArray("carpetas")
+        val lista = mutableListOf<CarpetaRemotaCliente>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                lista.add(
+                    CarpetaRemotaCliente(
+                        id = o.getLong("id"),
+                        rutaLocal = o.optString("rutaLocal"),
+                        nombreMostrar = o.optString("nombreMostrar"),
+                        carpetaRemota = o.optString("carpetaRemota"),
+                        direccionSync = DireccionSync.desdeCodigo(o.optString("direccionSync")),
+                        modoCaliente = o.optBoolean("modoCaliente", true),
+                        activa = o.optBoolean("activa", true),
+                        archivosSubidos = o.optInt("archivosSubidos", 0),
+                        estadoUltimo = o.optString("estadoUltimo", "")
+                    )
+                )
+            }
+        }
+        return lista
+    }
+
+    fun anadirCarpetaSyncEnCliente(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String,
+        direccion: DireccionSync = DireccionSync.CLIENTE_A_SERVIDOR
+    ) {
+        val resp = ejecutarSolicitudJson(
+            context,
+            cliente,
+            "ADD_SYNC_FOLDER",
+            "$rutaRelativa|${direccion.codigo}"
+        ) {
+            put("rutaRelativa", rutaRelativa)
+            put("direccionSync", direccion.codigo)
+        }
+        if (resp.optString("estado") != "OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo añadir la carpeta en el cliente."))
+        }
+    }
+
+    fun eliminarCarpetaSyncEnCliente(
+        context: Context,
+        cliente: DispositivoConfianza,
+        carpetaId: Long = -1L,
+        rutaRelativa: String = ""
+    ) {
+        val resp = ejecutarSolicitudJson(
+            context,
+            cliente,
+            "REMOVE_SYNC_FOLDER",
+            "$carpetaId|$rutaRelativa"
+        ) {
+            put("carpetaId", carpetaId)
+            put("rutaRelativa", rutaRelativa)
+        }
+        if (resp.optString("estado") != "OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo eliminar la carpeta del cliente."))
+        }
+    }
+
+    fun cambiarDireccionSyncEnCliente(
+        context: Context,
+        cliente: DispositivoConfianza,
+        carpetaId: Long,
+        nuevaDireccion: DireccionSync
+    ) {
+        val resp = ejecutarSolicitudJson(
+            context,
+            cliente,
+            "SET_SYNC_DIRECTION",
+            "$carpetaId|${nuevaDireccion.codigo}"
+        ) {
+            put("carpetaId", carpetaId)
+            put("direccionSync", nuevaDireccion.codigo)
+        }
+        if (resp.optString("estado") != "OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo cambiar la dirección de sincronización."))
+        }
+    }
+
+    fun obtenerMiniaturaRemota(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String
+    ): ByteArray? {
+        val resp = ejecutarSolicitudJson(context, cliente, "GET_THUMBNAIL", rutaRelativa) {
+            put("rutaRelativa", rutaRelativa)
+        }
+        if (resp.optString("estado") != "THUMB_OK") return null
+        val cifrado = CriptoLan.decodificarBase64(resp.getString("datosCifrados"))
+        val claveBytes = CriptoLan.decodificarBase64(cliente.claveCompartidaBase64)
+        return CriptoLan.descifrarBloqueGcm(claveBytes, cifrado)
+    }
+
+    fun obtenerInfoArchivoRemoto(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String
+    ): InfoArchivoRemoto {
+        val resp = ejecutarSolicitudJson(context, cliente, "GET_FILE_INFO", rutaRelativa) {
+            put("rutaRelativa", rutaRelativa)
+        }
+        if (resp.optString("estado") != "INFO_OK") {
+            throw IllegalStateException(resp.optString("mensaje", "No se pudo consultar el archivo remoto."))
+        }
+        return InfoArchivoRemoto(
+            nombre = resp.optString("nombre", rutaRelativa.substringAfterLast('/')),
+            tamano = resp.optLong("tamano", 0L),
+            ultimaModificacion = resp.optLong("ultimaModificacion", 0L),
+            mimeType = resp.optString("mimeType", "application/octet-stream")
+        )
+    }
+
+    /**
+     * Descarga en streaming un rango de bytes cifrado desde el Cliente y lo escribe descifrado en [destino].
+     */
+    fun descargarRangoAFlujo(
+        context: Context,
+        cliente: DispositivoConfianza,
+        rutaRelativa: String,
+        offset: Long,
+        longitud: Long,
+        destino: OutputStream
+    ): Long {
+        val prefs = PreferenciasSeguras(context)
+        val claveBytes = CriptoLan.decodificarBase64(cliente.claveCompartidaBase64)
+        val ts = System.currentTimeMillis()
+        val nonce = CriptoLan.codificarBase64(CriptoLan.generarBytesAleatorios(12))
+        val extra = "$rutaRelativa|$offset|$longitud"
+        val firma = CriptoLan.calcularHmac(claveBytes, "GET_FILE_RANGE|${prefs.idDispositivoLocal}|$ts|$nonce|$extra")
+        val puertoLocal = if (ServidorSyncLan.puertoActivo > 0) ServidorSyncLan.puertoActivo else prefs.puertoServidorLan
+
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(cliente.ultimaIp, cliente.puerto), TIMEOUT_CONEXION_MS)
+            socket.soTimeout = TIMEOUT_LECTURA_MS
+
+            val salida = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+            val entrada = DataInputStream(BufferedInputStream(socket.getInputStream()))
+
+            ProtocoloLan.escribirJson(
+                salida,
+                JSONObject().apply {
+                    put("accion", "GET_FILE_RANGE")
+                    put("idDispositivo", prefs.idDispositivoLocal)
+                    put("nombre", prefs.nombreDispositivoLocal)
+                    put("puerto", puertoLocal)
+                    put("rutaRelativa", rutaRelativa)
+                    put("offset", offset)
+                    put("longitud", longitud)
+                    put("timestamp", ts)
+                    put("nonce", nonce)
+                    put("firma", firma)
+                }
+            )
+
+            val resp = ProtocoloLan.leerJson(entrada)
+            if (resp.optString("estado") != "RANGE_OK") {
+                throw IllegalStateException(resp.optString("mensaje", "Error en streaming remoto."))
+            }
+
+            return CriptoLan.recibirFlujoCifrado(entrada, destino, claveBytes)
+        }
+    }
+
+    private fun ejecutarSolicitudJson(
+        context: Context,
+        peer: DispositivoConfianza,
+        accion: String,
+        extraFirma: String,
+        rellenarCampos: JSONObject.() -> Unit = {}
+    ): JSONObject {
+        val prefs = PreferenciasSeguras(context)
+        val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
+        val ts = System.currentTimeMillis()
+        val nonce = CriptoLan.codificarBase64(CriptoLan.generarBytesAleatorios(12))
+        val firma = CriptoLan.calcularHmac(claveBytes, "$accion|${prefs.idDispositivoLocal}|$ts|$nonce|$extraFirma")
+        val puertoLocal = if (ServidorSyncLan.puertoActivo > 0) ServidorSyncLan.puertoActivo else prefs.puertoServidorLan
+
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(peer.ultimaIp, peer.puerto), TIMEOUT_CONEXION_MS)
+            socket.soTimeout = 25_000
+
+            val salida = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+            val entrada = DataInputStream(BufferedInputStream(socket.getInputStream()))
+
+            val req = JSONObject().apply {
+                put("accion", accion)
+                put("idDispositivo", prefs.idDispositivoLocal)
+                put("nombre", prefs.nombreDispositivoLocal)
+                put("puerto", puertoLocal)
+                put("timestamp", ts)
+                put("nonce", nonce)
+                put("firma", firma)
+                rellenarCampos()
+            }
+            ProtocoloLan.escribirJson(salida, req)
+            return ProtocoloLan.leerJson(entrada)
         }
     }
 }

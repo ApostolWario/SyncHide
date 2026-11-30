@@ -4,10 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.webkit.MimeTypeMap
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 
 /**
- * Archivo local descubierto dentro de un árbol SAF.
+ * Archivo local descubierto dentro de un árbol SAF o ruta directa del almacenamiento.
  */
 data class ArchivoLocalSaf(
     val uriDocumento: Uri,
@@ -16,14 +19,17 @@ data class ArchivoLocalSaf(
     val nombre: String,
     val mimeType: String,
     val tamano: Long,
-    val ultimaModificacion: Long
+    val ultimaModificacion: Long,
+    val archivoLocalDirecto: File? = null
 )
 
 /**
- * Recorre directorios seleccionados con Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE)
- * sin necesitar permisos amplios de almacenamiento.
+ * Explora directorios seleccionados por Storage Access Framework (content://)
+ * o rutas locales directas (path:DCIM/Camera) dentro del almacenamiento compartido.
  */
 object ExploradorSaf {
+
+    const val PREFIJO_RUTA_LOCAL = "path:"
 
     private val PROYECCION_DOC = arrayOf(
         DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -33,10 +39,62 @@ object ExploradorSaf {
         DocumentsContract.Document.COLUMN_LAST_MODIFIED
     )
 
+    fun crearIdentificadorRutaLocal(rutaRelativa: String): String {
+        val limpia = normalizarRutaRelativa(rutaRelativa)
+        return PREFIJO_RUTA_LOCAL + limpia
+    }
+
+    fun esRutaLocalDirecta(uriOPath: String): Boolean = uriOPath.startsWith(PREFIJO_RUTA_LOCAL)
+
+    fun normalizarRutaRelativa(ruta: String): String {
+        return ruta.replace('\\', '/')
+            .split('/')
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .joinToString("/")
+    }
+
     /**
-     * Obtiene un nombre legible para mostrar al usuario a partir del URI de árbol SAF.
+     * Resuelve de forma segura una ruta relativa dentro de /storage/emulated/0 (sin salir de la raíz).
+     */
+    fun resolverArchivoEnAlmacenamiento(rutaRelativa: String): File {
+        val raiz = Environment.getExternalStorageDirectory().canonicalFile
+        val limpia = normalizarRutaRelativa(rutaRelativa)
+        val destino = if (limpia.isEmpty()) raiz else File(raiz, limpia).canonicalFile
+        val rutaRaiz = raiz.path
+        require(destino.path == rutaRaiz || destino.path.startsWith("$rutaRaiz/")) {
+            "Ruta fuera del almacenamiento permitido."
+        }
+        return destino
+    }
+
+    fun deducirMimeType(nombreArchivo: String): String {
+        val ext = nombreArchivo.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return "application/octet-stream"
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: when (ext) {
+                "jpg", "jpeg" -> "image/jpeg"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "heic", "heif" -> "image/heif"
+                "mp4", "m4v" -> "video/mp4"
+                "mkv" -> "video/x-matroska"
+                "webm" -> "video/webm"
+                "mov" -> "video/quicktime"
+                "3gp" -> "video/3gpp"
+                else -> "application/octet-stream"
+            }
+    }
+
+    /**
+     * Obtiene un nombre legible para mostrar al usuario a partir del URI SAF o path:.
      */
     fun obtenerNombreCarpeta(context: Context, treeUri: Uri): String {
+        val raw = treeUri.toString()
+        if (esRutaLocalDirecta(raw)) {
+            val rel = raw.removePrefix(PREFIJO_RUTA_LOCAL).trim('/')
+            return rel.ifEmpty { "Almacenamiento interno" }
+        }
         try {
             val treeId = DocumentsContract.getTreeDocumentId(treeUri)
             if (treeId.startsWith("primary:")) {
@@ -63,6 +121,25 @@ object ExploradorSaf {
     }
 
     /**
+     * Extrae la ruta relativa dentro de /storage/emulated/0 si el identificador apunta a almacenamiento primario.
+     */
+    fun extraerRutaRelativaSiExiste(uriOPath: String): String? {
+        if (esRutaLocalDirecta(uriOPath)) {
+            return normalizarRutaRelativa(uriOPath.removePrefix(PREFIJO_RUTA_LOCAL))
+        }
+        return try {
+            val treeId = DocumentsContract.getTreeDocumentId(Uri.parse(uriOPath))
+            if (treeId.startsWith("primary:")) {
+                normalizarRutaRelativa(treeId.removePrefix("primary:"))
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Sugiere un nombre limpio de carpeta destino en el dispositivo receptor (último segmento).
      */
     fun sugerirNombreRemoto(nombreMostrar: String): String {
@@ -71,9 +148,20 @@ object ExploradorSaf {
     }
 
     /**
-     * Intenta resolver una ruta local de almacenamiento primario para acelerar la detección
-     * con FileObserver cuando el sistema concede acceso de lectura al directorio.
+     * Resuelve el File local correspondiente a un uriArbol (path: o SAF primary:).
      */
+    fun resolverDirectorioLocalSiExiste(uriOPath: String): File? {
+        if (esRutaLocalDirecta(uriOPath)) {
+            return try {
+                val dir = resolverArchivoEnAlmacenamiento(uriOPath.removePrefix(PREFIJO_RUTA_LOCAL))
+                if (dir.exists() && dir.isDirectory) dir else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return resolverDirectorioLocalSiExiste(Uri.parse(uriOPath))
+    }
+
     fun resolverDirectorioLocalSiExiste(treeUri: Uri): File? {
         return try {
             val treeId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -87,9 +175,70 @@ object ExploradorSaf {
         }
     }
 
+    fun abrirEntradaArchivo(context: Context, archivo: ArchivoLocalSaf): InputStream? {
+        if (archivo.archivoLocalDirecto != null) {
+            return FileInputStream(archivo.archivoLocalDirecto)
+        }
+        return context.contentResolver.openInputStream(archivo.uriDocumento)
+    }
+
     /**
-     * Lista todos los archivos (no carpetas) dentro del árbol SAF indicado.
+     * Lista todos los archivos (no carpetas) dentro del directorio indicado (SAF o path:).
      */
+    fun listarArchivos(
+        context: Context,
+        uriOPath: String,
+        incluirSubcarpetas: Boolean
+    ): List<ArchivoLocalSaf> {
+        if (esRutaLocalDirecta(uriOPath)) {
+            val dir = resolverArchivoEnAlmacenamiento(uriOPath.removePrefix(PREFIJO_RUTA_LOCAL))
+            return listarArchivosEnDirectorio(dir, incluirSubcarpetas)
+        }
+        return listarArchivos(context, Uri.parse(uriOPath), incluirSubcarpetas)
+    }
+
+    fun listarArchivosEnDirectorio(
+        directorio: File,
+        incluirSubcarpetas: Boolean
+    ): List<ArchivoLocalSaf> {
+        val resultado = mutableListOf<ArchivoLocalSaf>()
+        if (!directorio.exists() || !directorio.isDirectory) return resultado
+        recorrerDirectorioFile(directorio, "", incluirSubcarpetas, resultado)
+        return resultado
+    }
+
+    private fun recorrerDirectorioFile(
+        dir: File,
+        prefijoRelativo: String,
+        incluirSubcarpetas: Boolean,
+        acumulado: MutableList<ArchivoLocalSaf>
+    ) {
+        val hijos = dir.listFiles() ?: return
+        for (hijo in hijos) {
+            val nombre = hijo.name
+            if (nombre.isBlank() || nombre.startsWith(".")) continue
+            val rutaRel = if (prefijoRelativo.isEmpty()) nombre else "$prefijoRelativo/$nombre"
+            if (hijo.isDirectory) {
+                if (incluirSubcarpetas) {
+                    recorrerDirectorioFile(hijo, rutaRel, true, acumulado)
+                }
+            } else if (hijo.isFile) {
+                acumulado.add(
+                    ArchivoLocalSaf(
+                        uriDocumento = Uri.fromFile(hijo),
+                        rutaRelativa = rutaRel,
+                        subcarpetaRelativa = prefijoRelativo,
+                        nombre = nombre,
+                        mimeType = deducirMimeType(nombre),
+                        tamano = hijo.length(),
+                        ultimaModificacion = hijo.lastModified(),
+                        archivoLocalDirecto = hijo
+                    )
+                )
+            }
+        }
+    }
+
     fun listarArchivos(
         context: Context,
         treeUri: Uri,
@@ -139,7 +288,7 @@ object ExploradorSaf {
                             rutaRelativa = rutaRel,
                             subcarpetaRelativa = prefijoRelativo,
                             nombre = nombre,
-                            mimeType = mime.ifBlank { "application/octet-stream" },
+                            mimeType = mime.ifBlank { deducirMimeType(nombre) },
                             tamano = tamano,
                             ultimaModificacion = mod
                         )

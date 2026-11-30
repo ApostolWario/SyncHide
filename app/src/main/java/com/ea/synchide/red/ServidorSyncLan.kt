@@ -1,19 +1,35 @@
 package com.ea.synchide.red
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import com.ea.synchide.datos.BaseDatosSync
+import com.ea.synchide.datos.CarpetaSincronizacion
+import com.ea.synchide.datos.DireccionSync
 import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.datos.RegistroArchivo
+import com.ea.synchide.datos.RolRemoto
+import com.ea.synchide.seguridad.GestorPermisosAlmacenamiento
+import com.ea.synchide.sincronizacion.ExploradorSaf
 import com.ea.synchide.sincronizacion.MotorSincronizacion
+import com.ea.synchide.sincronizacion.ServicioMonitor
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -22,8 +38,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Servidor TCP local en Wi-Fi que atiende vinculaciones seguras (PAIR),
- * comprobaciones de confianza (PING) y recepción cifrada de archivos (UPLOAD_FILE).
+ * Servidor TCP local en Wi-Fi (cifrado AES-256-GCM + HMAC-SHA256).
+ * - Como SERVIDOR: acepta vinculaciones (creando carpeta del cliente), recibe archivos (UPLOAD_FILE).
+ * - Como CLIENTE: atiende órdenes autenticadas de su SERVIDOR vinculado (gestión remota de carpetas,
+ *   dirección de sincronización, exploración de directorios, miniaturas, streaming por rangos y
+ *   recepción de archivos Servidor→Cliente).
  */
 object ServidorSyncLan {
 
@@ -63,7 +82,7 @@ object ServidorSyncLan {
         enMarcha.set(true)
 
         ejecutorAceptacion = Executors.newSingleThreadExecutor()
-        ejecutorClientes = Executors.newFixedThreadPool(4)
+        ejecutorClientes = Executors.newFixedThreadPool(8)
 
         ejecutorAceptacion?.execute {
             while (enMarcha.get() && !socket.isClosed) {
@@ -100,6 +119,38 @@ object ServidorSyncLan {
         MotorSincronizacion.notificarCambiosUi(context.applicationContext)
     }
 
+    /**
+     * Crea o asegura la carpeta de recepción con el nombre del dispositivo Cliente en el Servidor.
+     */
+    fun asegurarCarpetaRecepcionCliente(context: Context, nombreCliente: String): File? {
+        val nombreSeguro = ProtocoloLan.sanitizarSegmento(nombreCliente)
+        val prefs = PreferenciasSeguras(context)
+        val uriRecepcion = prefs.uriCarpetaRecepcion
+        if (uriRecepcion.isNotBlank()) {
+            try {
+                asegurarSubcarpetaEnSaf(context, Uri.parse(uriRecepcion), listOf(nombreSeguro))
+                return null
+            } catch (_: Exception) {
+            }
+        }
+        val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+        val dirCliente = File(raiz, nombreSeguro)
+        if (!dirCliente.exists()) dirCliente.mkdirs()
+        return dirCliente
+    }
+
+    /**
+     * Devuelve el directorio local (File) de recepción para un cliente/carpeta si usa almacenamiento interno,
+     * o null si está guardado en un árbol SAF personalizado.
+     */
+    fun obtenerDirectorioRecepcionLocal(context: Context, nombreCliente: String, carpetaRemota: String): File {
+        val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+        return File(
+            File(raiz, ProtocoloLan.sanitizarSegmento(nombreCliente)),
+            ProtocoloLan.sanitizarSegmento(carpetaRemota)
+        )
+    }
+
     private fun manejarCliente(context: Context, socket: Socket) {
         socket.use { s ->
             s.soTimeout = 60_000
@@ -112,7 +163,16 @@ object ServidorSyncLan {
                 when (cabecera.optString("accion")) {
                     "PAIR" -> atenderVinculacion(context, cabecera, ipRemota, salida)
                     "PING" -> atenderPing(context, cabecera, ipRemota, salida)
-                    "UPLOAD_FILE" -> atenderSubidaArchivo(context, cabecera, ipRemota, entrada, salida)
+                    "UPLOAD_FILE" -> atenderSubidaDeCliente(context, cabecera, ipRemota, entrada, salida)
+                    "PUSH_FILE_TO_CLIENT" -> atenderArchivoDesdeServidor(context, cabecera, ipRemota, entrada, salida)
+                    "LIST_DIR" -> atenderListarDirectorio(context, cabecera, salida)
+                    "LIST_SYNC_FOLDERS" -> atenderListarCarpetasSync(context, cabecera, salida)
+                    "ADD_SYNC_FOLDER" -> atenderAnadirCarpetaSync(context, cabecera, salida)
+                    "REMOVE_SYNC_FOLDER" -> atenderEliminarCarpetaSync(context, cabecera, salida)
+                    "SET_SYNC_DIRECTION" -> atenderCambiarDireccionSync(context, cabecera, salida)
+                    "GET_THUMBNAIL" -> atenderMiniatura(context, cabecera, salida)
+                    "GET_FILE_INFO" -> atenderInfoArchivo(context, cabecera, salida)
+                    "GET_FILE_RANGE" -> atenderRangoArchivo(context, cabecera, salida)
                     else -> responderError(salida, "Acción no reconocida.")
                 }
             } catch (e: Exception) {
@@ -123,6 +183,8 @@ object ServidorSyncLan {
             }
         }
     }
+
+    // --- Vinculación (quien genera el código es SERVIDOR; quien lo introduce es CLIENTE) ---
 
     private fun atenderVinculacion(
         context: Context,
@@ -137,7 +199,7 @@ object ServidorSyncLan {
         }
 
         val idRemoto = cabecera.optString("idDispositivo").trim()
-        val nombreRemoto = cabecera.optString("nombre").trim().ifEmpty { "Dispositivo SyncHide" }
+        val nombreRemoto = cabecera.optString("nombre").trim().ifEmpty { "Cliente SyncHide" }
         val puertoRemoto = cabecera.optInt("puerto", PreferenciasSeguras.PUERTO_DEFECTO_LAN)
         val salB64 = cabecera.optString("sal")
         val nonce = cabecera.optString("nonce")
@@ -163,13 +225,13 @@ object ServidorSyncLan {
             return
         }
 
-        // Código correcto: generar clave compartida de 256 bits y cifrarla con claveTemporal
         val claveCompartidaB64 = CriptoLan.generarClaveCompartidaBase64()
         val claveCompartidaBytes = CriptoLan.decodificarBase64(claveCompartidaB64)
         val claveCifrada = CriptoLan.cifrarBloqueGcm(claveTemporal, claveCompartidaBytes)
 
         val db = BaseDatosSync.obtener(context)
         val prefs = PreferenciasSeguras(context)
+        // Este dispositivo generó el código (es SERVIDOR) → el entrante se guarda con rol CLIENTE
         db.guardarDispositivoConfianza(
             DispositivoConfianza(
                 idDispositivo = idRemoto,
@@ -177,13 +239,20 @@ object ServidorSyncLan {
                 ultimaIp = ipRemota,
                 puerto = puertoRemoto,
                 claveCompartidaBase64 = claveCompartidaB64,
+                rolRemoto = RolRemoto.CLIENTE,
                 activo = true,
                 fechaVinculacion = System.currentTimeMillis(),
                 ultimaConexion = System.currentTimeMillis()
             )
         )
+        // Crear automáticamente la carpeta de recepción con el nombre del dispositivo Cliente
+        asegurarCarpetaRecepcionCliente(context, nombreRemoto)
+
         GestorVinculacion.consumirCodigoExitoso()
-        db.registrarEvento("RED", "Vinculación de confianza establecida con $nombreRemoto ($ipRemota).")
+        db.registrarEvento(
+            "RED",
+            "Cliente «$nombreRemoto» ($ipRemota) vinculado. Carpeta de recepción creada."
+        )
         MotorSincronizacion.notificarCambiosUi(context)
 
         ProtocoloLan.escribirJson(
@@ -193,6 +262,7 @@ object ServidorSyncLan {
                 put("idDispositivo", prefs.idDispositivoLocal)
                 put("nombre", prefs.nombreDispositivoLocal)
                 put("puerto", puertoActivo)
+                put("rolAsignadoAlEmisor", RolRemoto.CLIENTE.codigo)
                 put("claveCompartidaCifrada", CriptoLan.codificarBase64(claveCifrada))
             }
         )
@@ -209,9 +279,12 @@ object ServidorSyncLan {
             return
         }
         val db = BaseDatosSync.obtener(context)
-        val puertoRemoto = cabecera.optInt("puerto", peer.puerto)
-        val nombreRemoto = cabecera.optString("nombre", peer.nombre)
-        db.actualizarDireccionDispositivo(peer.idDispositivo, ipRemota, puertoRemoto, nombreRemoto)
+        db.actualizarDireccionDispositivo(
+            peer.idDispositivo,
+            ipRemota,
+            cabecera.optInt("puerto", peer.puerto),
+            cabecera.optString("nombre", peer.nombre)
+        )
         db.marcarUltimaConexionDispositivo(peer.idDispositivo)
 
         val prefs = PreferenciasSeguras(context)
@@ -226,7 +299,9 @@ object ServidorSyncLan {
         )
     }
 
-    private fun atenderSubidaArchivo(
+    // --- Recepción de archivo en SERVIDOR (Cliente → Servidor) ---
+
+    private fun atenderSubidaDeCliente(
         context: Context,
         cabecera: JSONObject,
         ipRemota: String,
@@ -237,6 +312,7 @@ object ServidorSyncLan {
         val rutaRelativa = cabecera.optString("rutaRelativa").trim()
         val mimeType = cabecera.optString("mimeType", "application/octet-stream")
         val tamano = cabecera.optLong("tamano", 0L)
+        val ultimaMod = cabecera.optLong("ultimaModificacion", 0L)
 
         val extraFirma = "$carpetaRemota|$rutaRelativa|$tamano"
         val peer = autenticarPeer(context, cabecera, "UPLOAD_FILE", extraFirma) ?: run {
@@ -244,7 +320,7 @@ object ServidorSyncLan {
             return
         }
         if (!peer.activo) {
-            responderError(salida, "La confianza con este dispositivo está pausada en el receptor.")
+            responderError(salida, "La confianza con este dispositivo está pausada en el servidor.")
             return
         }
 
@@ -256,19 +332,19 @@ object ServidorSyncLan {
             cabecera.optString("nombre", peer.nombre)
         )
 
-        // Confirmar listo para recibir flujo cifrado
         ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "READY"))
 
         val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
-        val nombreDispositivoOrigen = ProtocoloLan.sanitizarSegmento(peer.nombre)
+        val nombreClienteSeguro = ProtocoloLan.sanitizarSegmento(peer.nombre)
         val nombreCarpetaSeguro = ProtocoloLan.sanitizarSegmento(carpetaRemota)
 
-        val bytesEscritos = guardarArchivoRecibido(
+        val bytesEscritos = guardarArchivoEnRecepcionServidor(
             context = context,
-            nombreOrigen = nombreDispositivoOrigen,
+            nombreCliente = nombreClienteSeguro,
             carpetaDestino = nombreCarpetaSeguro,
             rutaRelativa = rutaRelativa,
             mimeType = mimeType,
+            ultimaModificacion = ultimaMod,
             lector = { streamSalida ->
                 CriptoLan.recibirFlujoCifrado(entrada, streamSalida, claveBytes)
             }
@@ -286,6 +362,503 @@ object ServidorSyncLan {
             }
         )
     }
+
+    // --- Recepción de archivo en CLIENTE enviado por su SERVIDOR (Servidor → Cliente / Bidireccional) ---
+
+    private fun atenderArchivoDesdeServidor(
+        context: Context,
+        cabecera: JSONObject,
+        ipRemota: String,
+        entrada: DataInputStream,
+        salida: DataOutputStream
+    ) {
+        val carpetaRemota = cabecera.optString("carpetaRemota").trim()
+        val rutaRelativa = cabecera.optString("rutaRelativa").trim()
+        val mimeType = cabecera.optString("mimeType", "application/octet-stream")
+        val tamano = cabecera.optLong("tamano", 0L)
+        val ultimaMod = cabecera.optLong("ultimaModificacion", 0L)
+
+        val extraFirma = "$carpetaRemota|$rutaRelativa|$tamano"
+        val peer = autenticarServidorRemoto(context, cabecera, "PUSH_FILE_TO_CLIENT", extraFirma) ?: run {
+            responderError(salida, "Solo un dispositivo con rol Servidor autorizado puede enviar archivos aquí.")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        val carpeta = db.obtenerCarpetaPorNombreRemoto(carpetaRemota)
+        if (carpeta == null) {
+            responderError(salida, "La carpeta '$carpetaRemota' no existe en la lista del cliente.")
+            return
+        }
+        if (carpeta.direccionSync == DireccionSync.CLIENTE_A_SERVIDOR) {
+            responderError(salida, "Esta carpeta está configurada solo como Cliente → Servidor.")
+            return
+        }
+
+        db.actualizarDireccionDispositivo(peer.idDispositivo, ipRemota, cabecera.optInt("puerto", peer.puerto))
+        ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "READY"))
+
+        val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
+        val dirLocal = ExploradorSaf.resolverDirectorioLocalSiExiste(carpeta.uriArbol)
+            ?: throw IllegalStateException("Se requiere acceso de escritura al almacenamiento local del cliente.")
+
+        val segmentos = rutaRelativa.split('/').filter { it.isNotBlank() }.map { ProtocoloLan.sanitizarSegmento(it) }
+        val nombreArchivo = segmentos.lastOrNull() ?: "archivo"
+        var dirDestino = dirLocal
+        if (segmentos.size > 1) {
+            for (sub in segmentos.dropLast(1)) {
+                dirDestino = File(dirDestino, sub)
+            }
+        }
+        if (!dirDestino.exists()) dirDestino.mkdirs()
+
+        val archivoFinal = File(dirDestino, nombreArchivo)
+        val temporal = File(dirDestino, ".$nombreArchivo.synchide.tmp")
+        val bytes = FileOutputStream(temporal).use { fos ->
+            BufferedOutputStream(fos).use { bos ->
+                CriptoLan.recibirFlujoCifrado(entrada, bos, claveBytes)
+            }
+        }
+        if (archivoFinal.exists()) archivoFinal.delete()
+        temporal.renameTo(archivoFinal)
+        if (ultimaMod > 0L) {
+            archivoFinal.setLastModified(ultimaMod)
+        }
+
+        // Registrar el archivo en SQLite para evitar bucle de re-subida inmediata en modo bidireccional
+        db.guardarRegistroArchivo(
+            RegistroArchivo(
+                carpetaId = carpeta.id,
+                idDispositivoDestino = peer.idDispositivo,
+                uriDocumento = Uri.fromFile(archivoFinal).toString(),
+                rutaRelativa = segmentos.joinToString("/"),
+                nombre = nombreArchivo,
+                tamano = archivoFinal.length(),
+                ultimaModificacion = archivoFinal.lastModified(),
+                fechaSubida = System.currentTimeMillis(),
+                estado = "OK"
+            )
+        )
+        db.marcarUltimaConexionDispositivo(peer.idDispositivo)
+        db.registrarEvento("DESC", "Desde servidor ${peer.nombre} → ${carpeta.nombreMostrar}/$rutaRelativa")
+        MotorSincronizacion.notificarCambiosUi(context)
+
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "UPLOAD_OK")
+                put("bytes", bytes)
+            }
+        )
+    }
+
+    // --- Órdenes de gestión remota y exploración (SERVIDOR → CLIENTE) ---
+
+    private fun atenderListarDirectorio(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        if (autenticarServidorRemoto(context, cabecera, "LIST_DIR", rutaRelativa) == null) {
+            responderError(salida, "Solo un Servidor de confianza puede explorar los directorios de este cliente.")
+            return
+        }
+        if (!GestorPermisosAlmacenamiento.tienePermisoCompleto(context)) {
+            responderError(
+                salida,
+                "El dispositivo cliente aún no tiene concedido el permiso «Acceso a todos los archivos». Actívalo en la pestaña Carpetas del cliente."
+            )
+            return
+        }
+
+        val dir = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!dir.exists() || !dir.isDirectory) {
+            responderError(salida, "El directorio '$rutaRelativa' no existe.")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        val rutasSyncActivas = db.listarCarpetas().mapNotNull {
+            ExploradorSaf.extraerRutaRelativaSiExiste(it.uriArbol)?.lowercase()
+        }.toSet()
+
+        val hijos = (dir.listFiles() ?: emptyArray())
+            .filter { !it.name.startsWith(".") }
+            .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
+
+        val array = JSONArray()
+        for (hijo in hijos) {
+            val relHijo = if (rutaRelativa.isEmpty()) hijo.name else "$rutaRelativa/${hijo.name}"
+            val esDir = hijo.isDirectory
+            val obj = JSONObject().apply {
+                put("nombre", hijo.name)
+                put("rutaRelativa", relHijo)
+                put("esDirectorio", esDir)
+                put("tamano", if (esDir) 0L else hijo.length())
+                put("ultimaModificacion", hijo.lastModified())
+                put("mimeType", if (esDir) "inode/directory" else ExploradorSaf.deducirMimeType(hijo.name))
+                put("estaSincronizada", esDir && rutasSyncActivas.contains(relHijo.lowercase()))
+            }
+            array.put(obj)
+        }
+
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "DIR_OK")
+                put("rutaActual", rutaRelativa)
+                put("estaSincronizadaActual", rutaRelativa.isNotEmpty() && rutasSyncActivas.contains(rutaRelativa.lowercase()))
+                put("entradas", array)
+            }
+        )
+    }
+
+    private fun atenderListarCarpetasSync(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        if (autenticarServidorRemoto(context, cabecera, "LIST_SYNC_FOLDERS", "") == null) {
+            responderError(salida, "Solo el Servidor vinculado puede consultar las carpetas sincronizadas.")
+            return
+        }
+        val carpetas = BaseDatosSync.obtener(context).listarCarpetas()
+        val array = JSONArray()
+        for (c in carpetas) {
+            val rutaLocal = ExploradorSaf.extraerRutaRelativaSiExiste(c.uriArbol) ?: c.nombreMostrar
+            array.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("rutaLocal", rutaLocal)
+                    put("nombreMostrar", c.nombreMostrar)
+                    put("carpetaRemota", c.carpetaRemota)
+                    put("direccionSync", c.direccionSync.codigo)
+                    put("modoCaliente", c.modoCaliente)
+                    put("activa", c.activa)
+                    put("archivosSubidos", c.archivosSubidos)
+                    put("estadoUltimo", c.estadoUltimo)
+                }
+            )
+        }
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "FOLDERS_OK")
+                put("carpetas", array)
+            }
+        )
+    }
+
+    private fun atenderAnadirCarpetaSync(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        val direccionCodigo = cabecera.optString("direccionSync", DireccionSync.CLIENTE_A_SERVIDOR.codigo)
+        if (autenticarServidorRemoto(context, cabecera, "ADD_SYNC_FOLDER", "$rutaRelativa|$direccionCodigo") == null) {
+            responderError(salida, "No autorizado para añadir carpetas en este cliente.")
+            return
+        }
+        if (rutaRelativa.isEmpty()) {
+            responderError(salida, "Selecciona una subcarpeta concreta (no la raíz completa).")
+            return
+        }
+        val dir = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!dir.exists() || !dir.isDirectory) {
+            responderError(salida, "La carpeta '$rutaRelativa' no existe en el cliente.")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        val direccion = DireccionSync.desdeCodigo(direccionCodigo)
+        val nombreRemoto = cabecera.optString("carpetaRemota").trim()
+            .ifEmpty { ExploradorSaf.sugerirNombreRemoto(rutaRelativa) }
+
+        val id = db.insertarOActualizarCarpeta(
+            CarpetaSincronizacion(
+                uriArbol = ExploradorSaf.crearIdentificadorRutaLocal(rutaRelativa),
+                nombreMostrar = rutaRelativa,
+                carpetaRemota = nombreRemoto,
+                incluirSubcarpetas = true,
+                modoCaliente = true,
+                activa = true,
+                direccionSync = direccion
+            )
+        )
+        db.registrarEvento("SERVIDOR", "El servidor añadió la carpeta '$rutaRelativa' (${direccion.etiqueta}).")
+        if (PreferenciasSeguras(context).monitorCalienteActivo) {
+            ServicioMonitor.iniciarORecargar(context)
+        }
+        MotorSincronizacion.notificarCambiosUi(context)
+
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "OK")
+                put("carpetaId", id)
+            }
+        )
+    }
+
+    private fun atenderEliminarCarpetaSync(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val carpetaId = cabecera.optLong("carpetaId", -1L)
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        if (autenticarServidorRemoto(context, cabecera, "REMOVE_SYNC_FOLDER", "$carpetaId|$rutaRelativa") == null) {
+            responderError(salida, "No autorizado para eliminar carpetas en este cliente.")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        val objetivo = if (carpetaId > 0L) {
+            db.obtenerCarpetaPorId(carpetaId)
+        } else {
+            db.listarCarpetas().firstOrNull {
+                ExploradorSaf.extraerRutaRelativaSiExiste(it.uriArbol)?.equals(rutaRelativa, ignoreCase = true) == true
+            }
+        }
+
+        if (objetivo != null) {
+            db.eliminarCarpeta(objetivo.id)
+            db.registrarEvento("SERVIDOR", "El servidor quitó la carpeta '${objetivo.nombreMostrar}' de la sincronización.")
+            if (PreferenciasSeguras(context).monitorCalienteActivo) {
+                ServicioMonitor.iniciarORecargar(context)
+            }
+            MotorSincronizacion.notificarCambiosUi(context)
+        }
+
+        ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "OK"))
+    }
+
+    private fun atenderCambiarDireccionSync(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val carpetaId = cabecera.optLong("carpetaId", -1L)
+        val direccionCodigo = cabecera.optString("direccionSync", DireccionSync.CLIENTE_A_SERVIDOR.codigo)
+        if (autenticarServidorRemoto(context, cabecera, "SET_SYNC_DIRECTION", "$carpetaId|$direccionCodigo") == null) {
+            responderError(salida, "Solo el Servidor puede cambiar la dirección de sincronización.")
+            return
+        }
+
+        val db = BaseDatosSync.obtener(context)
+        val carpeta = db.obtenerCarpetaPorId(carpetaId)
+        if (carpeta == null) {
+            responderError(salida, "Carpeta no encontrada en el cliente.")
+            return
+        }
+        val nuevaDir = DireccionSync.desdeCodigo(direccionCodigo)
+        db.actualizarDireccionSyncCarpeta(carpeta.id, nuevaDir)
+        db.registrarEvento("SERVIDOR", "Dirección de '${carpeta.nombreMostrar}' cambiada a: ${nuevaDir.etiqueta}.")
+        if (PreferenciasSeguras(context).monitorCalienteActivo) {
+            ServicioMonitor.iniciarORecargar(context)
+        }
+        MotorSincronizacion.notificarCambiosUi(context)
+
+        ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "OK"))
+    }
+
+    // --- Miniaturas y Streaming por rangos (SERVIDOR → CLIENTE) ---
+
+    private fun atenderMiniatura(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        val peer = autenticarServidorRemoto(context, cabecera, "GET_THUMBNAIL", rutaRelativa) ?: run {
+            responderError(salida, "No autorizado.")
+            return
+        }
+
+        val archivo = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!archivo.exists() || !archivo.isFile) {
+            responderError(salida, "Archivo no encontrado.")
+            return
+        }
+
+        val mime = ExploradorSaf.deducirMimeType(archivo.name)
+        val jpegBytes = generarMiniaturaJpeg(archivo, mime)
+        if (jpegBytes == null || jpegBytes.isEmpty()) {
+            responderError(salida, "No se pudo generar miniatura.")
+            return
+        }
+
+        val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
+        val cifrada = CriptoLan.cifrarBloqueGcm(claveBytes, jpegBytes)
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "THUMB_OK")
+                put("datosCifrados", CriptoLan.codificarBase64(cifrada))
+            }
+        )
+    }
+
+    private fun atenderInfoArchivo(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        if (autenticarServidorRemoto(context, cabecera, "GET_FILE_INFO", rutaRelativa) == null) {
+            responderError(salida, "No autorizado.")
+            return
+        }
+        val archivo = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!archivo.exists() || !archivo.isFile) {
+            responderError(salida, "Archivo no encontrado.")
+            return
+        }
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "INFO_OK")
+                put("nombre", archivo.name)
+                put("tamano", archivo.length())
+                put("ultimaModificacion", archivo.lastModified())
+                put("mimeType", ExploradorSaf.deducirMimeType(archivo.name))
+            }
+        )
+    }
+
+    private fun atenderRangoArchivo(
+        context: Context,
+        cabecera: JSONObject,
+        salida: DataOutputStream
+    ) {
+        val rutaRelativa = ExploradorSaf.normalizarRutaRelativa(cabecera.optString("rutaRelativa", ""))
+        val offset = cabecera.optLong("offset", 0L).coerceAtLeast(0L)
+        val longitudSolicitada = cabecera.optLong("longitud", -1L)
+
+        val peer = autenticarServidorRemoto(
+            context,
+            cabecera,
+            "GET_FILE_RANGE",
+            "$rutaRelativa|$offset|$longitudSolicitada"
+        ) ?: run {
+            responderError(salida, "No autorizado.")
+            return
+        }
+
+        val archivo = ExploradorSaf.resolverArchivoEnAlmacenamiento(rutaRelativa)
+        if (!archivo.exists() || !archivo.isFile) {
+            responderError(salida, "Archivo no encontrado.")
+            return
+        }
+
+        val tamanoTotal = archivo.length()
+        if (offset >= tamanoTotal && tamanoTotal > 0L) {
+            responderError(salida, "Rango fuera de los límites del archivo.")
+            return
+        }
+        val restante = (tamanoTotal - offset).coerceAtLeast(0L)
+        val bytesAEnviar = if (longitudSolicitada > 0L) minOf(longitudSolicitada, restante) else restante
+
+        ProtocoloLan.escribirJson(
+            salida,
+            JSONObject().apply {
+                put("estado", "RANGE_OK")
+                put("tamanoTotal", tamanoTotal)
+                put("bytesEnviados", bytesAEnviar)
+                put("mimeType", ExploradorSaf.deducirMimeType(archivo.name))
+            }
+        )
+
+        val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
+        RandomAccessFile(archivo, "r").use { raf ->
+            raf.seek(offset)
+            val streamAcotado = object : InputStream() {
+                private var quedan = bytesAEnviar
+                override fun read(): Int {
+                    if (quedan <= 0L) return -1
+                    val b = raf.read()
+                    if (b != -1) quedan--
+                    return b
+                }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (quedan <= 0L) return -1
+                    val aLeer = minOf(len.toLong(), quedan).toInt()
+                    val leidos = raf.read(b, off, aLeer)
+                    if (leidos > 0) quedan -= leidos
+                    return leidos
+                }
+            }
+            CriptoLan.enviarFlujoCifrado(salida, streamAcotado, claveBytes)
+        }
+    }
+
+    private fun generarMiniaturaJpeg(archivo: File, mime: String): ByteArray? {
+        val bitmap: Bitmap? = try {
+            when {
+                mime.startsWith("image/") -> {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(archivo.absolutePath, opts)
+                    val maxDim = maxOf(opts.outWidth, opts.outHeight)
+                    var sample = 1
+                    while (maxDim / sample > 260) {
+                        sample *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeFile(archivo.absolutePath, decodeOpts)
+                }
+                mime.startsWith("video/") -> {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(archivo.absolutePath)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            mmr.getScaledFrameAtTime(
+                                1_000_000L,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                260,
+                                260
+                            ) ?: mmr.getFrameAtTime(0L)
+                        } else {
+                            mmr.getFrameAtTime(1_000_000L) ?: mmr.getFrameAtTime(0L)
+                        }
+                    } finally {
+                        try {
+                            mmr.release()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        if (bitmap == null) return null
+        return try {
+            val escalado = if (bitmap.width > 260 || bitmap.height > 260) {
+                val factor = 260f / maxOf(bitmap.width, bitmap.height).toFloat()
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * factor).toInt().coerceAtLeast(1),
+                    (bitmap.height * factor).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                bitmap
+            }
+            val baos = ByteArrayOutputStream()
+            escalado.compress(Bitmap.CompressFormat.JPEG, 74, baos)
+            if (escalado !== bitmap) escalado.recycle()
+            bitmap.recycle()
+            baos.toByteArray()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // --- Autenticación HMAC ---
 
     private fun autenticarPeer(
         context: Context,
@@ -308,18 +881,31 @@ object ServidorSyncLan {
         return if (CriptoLan.verificarHmac(claveBytes, mensaje, firma)) peer else null
     }
 
-    private fun guardarArchivoRecibido(
+    private fun autenticarServidorRemoto(
         context: Context,
-        nombreOrigen: String,
+        cabecera: JSONObject,
+        accion: String,
+        extra: String
+    ): DispositivoConfianza? {
+        val peer = autenticarPeer(context, cabecera, accion, extra) ?: return null
+        return if (peer.activo && peer.rolRemoto == RolRemoto.SERVIDOR) peer else null
+    }
+
+    // --- Almacenamiento de archivos recibidos en Servidor ---
+
+    private fun guardarArchivoEnRecepcionServidor(
+        context: Context,
+        nombreCliente: String,
         carpetaDestino: String,
         rutaRelativa: String,
         mimeType: String,
-        lector: (java.io.OutputStream) -> Long
+        ultimaModificacion: Long,
+        lector: (OutputStream) -> Long
     ): Long {
         val segmentos = rutaRelativa.split('/').filter { it.isNotBlank() }.map { ProtocoloLan.sanitizarSegmento(it) }
         val nombreArchivo = segmentos.lastOrNull() ?: "archivo"
         val subcarpetas = if (segmentos.size > 1) segmentos.dropLast(1) else emptyList()
-        val rutaCarpetas = listOf(nombreOrigen, carpetaDestino) + subcarpetas
+        val rutaCarpetas = listOf(nombreCliente, carpetaDestino) + subcarpetas
 
         val prefs = PreferenciasSeguras(context)
         val uriRecepcion = prefs.uriCarpetaRecepcion
@@ -327,7 +913,6 @@ object ServidorSyncLan {
             try {
                 return guardarEnArbolSaf(context, Uri.parse(uriRecepcion), rutaCarpetas, nombreArchivo, mimeType, lector)
             } catch (_: Exception) {
-                // Si el permiso SAF expiró, usar almacenamiento privado de la app como respaldo seguro
             }
         }
 
@@ -345,20 +930,15 @@ object ServidorSyncLan {
         }
         if (destino.exists()) destino.delete()
         temporal.renameTo(destino)
+        if (ultimaModificacion > 0L) {
+            destino.setLastModified(ultimaModificacion)
+        }
         return bytes
     }
 
-    private fun guardarEnArbolSaf(
-        context: Context,
-        treeUri: Uri,
-        carpetas: List<String>,
-        nombreArchivo: String,
-        mimeType: String,
-        lector: (java.io.OutputStream) -> Long
-    ): Long {
+    private fun asegurarSubcarpetaEnSaf(context: Context, treeUri: Uri, carpetas: List<String>): String {
         val cr = context.contentResolver
         var docIdActual = DocumentsContract.getTreeDocumentId(treeUri)
-
         for (carpeta in carpetas) {
             val existente = buscarHijoSaf(context, treeUri, docIdActual, carpeta, soloDirectorios = true)
             docIdActual = if (existente != null) {
@@ -374,12 +954,25 @@ object ServidorSyncLan {
                 DocumentsContract.getDocumentId(creadaUri)
             }
         }
+        return docIdActual
+    }
 
-        val archivoExistenteId = buscarHijoSaf(context, treeUri, docIdActual, nombreArchivo, soloDirectorios = false)
+    private fun guardarEnArbolSaf(
+        context: Context,
+        treeUri: Uri,
+        carpetas: List<String>,
+        nombreArchivo: String,
+        mimeType: String,
+        lector: (OutputStream) -> Long
+    ): Long {
+        val cr = context.contentResolver
+        val docIdCarpeta = asegurarSubcarpetaEnSaf(context, treeUri, carpetas)
+
+        val archivoExistenteId = buscarHijoSaf(context, treeUri, docIdCarpeta, nombreArchivo, soloDirectorios = false)
         val archivoUri = if (archivoExistenteId != null) {
             DocumentsContract.buildDocumentUriUsingTree(treeUri, archivoExistenteId)
         } else {
-            val padreUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docIdActual)
+            val padreUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docIdCarpeta)
             DocumentsContract.createDocument(
                 cr,
                 padreUri,

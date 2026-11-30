@@ -128,22 +128,24 @@ class ServicioMonitor : Service() {
             manejador.postDelayed(tareaDebouncedSync, DEBOUNCE_CAMBIOS_MS)
         }
 
-        // 1. Observadores SAF sobre cada árbol seleccionado
+        // 1. Observadores sobre cada carpeta configurada (path: directo o SAF content://)
         for (carpeta in carpetas) {
             try {
-                val treeUri = Uri.parse(carpeta.uriArbol)
-                val treeId = DocumentsContract.getTreeDocumentId(treeUri)
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeId)
-                val obs = object : ContentObserver(manejador) {
-                    override fun onChange(selfChange: Boolean) {
-                        dispararDebounce()
+                if (!ExploradorSaf.esRutaLocalDirecta(carpeta.uriArbol)) {
+                    val treeUri = Uri.parse(carpeta.uriArbol)
+                    val treeId = DocumentsContract.getTreeDocumentId(treeUri)
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeId)
+                    val obs = object : ContentObserver(manejador) {
+                        override fun onChange(selfChange: Boolean) {
+                            dispararDebounce()
+                        }
                     }
+                    contentResolver.registerContentObserver(childrenUri, true, obs)
+                    observadoresContenido.add(obs)
                 }
-                contentResolver.registerContentObserver(childrenUri, true, obs)
-                observadoresContenido.add(obs)
 
-                // 2. FileObserver directo si la carpeta apunta a almacenamiento primario legible
-                val dirLocal = ExploradorSaf.resolverDirectorioLocalSiExiste(treeUri)
+                // 2. FileObserver directo sobre almacenamiento primario legible
+                val dirLocal = ExploradorSaf.resolverDirectorioLocalSiExiste(carpeta.uriArbol)
                 if (dirLocal != null) {
                     val fileObs = crearFileObserver(dirLocal.absolutePath, dispararDebounce)
                     fileObs.startWatching()

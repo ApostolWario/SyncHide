@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/crema"
+    android:orientation="vertical">
+
+    <!-- Cabecera del explorador remoto -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/hierro"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnCerrarExplorador"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/fondo_tecla_pin"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="← Volver"
+                android:textAllCaps="false"
+                android:textColor="@color/crema"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/txtTituloExplorador"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Cliente"
+                    android:textColor="@color/crema"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtRutaActual"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="start"
+                    android:maxLines="1"
+                    android:text="/"
+                    android:textColor="@color/texto_claro"
+                    android:textSize="12sp"
+                    android:typeface="monospace" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Acciones rápidas del Servidor sobre este Cliente -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnSubirNivel"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/fondo_tecla_pin"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="↑ Subir"
+                android:textAllCaps="false"
+                android:textColor="@color/crema"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnAlternarSyncActual"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/fondo_boton"
+                android:text="+ Sincronizar carpeta"
+                android:textAllCaps="false"
+                android:textColor="@color/blanco"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnGestionarCarpetasCliente"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/fondo_tecla_pin"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="Carpetas sync"
+                android:textAllCaps="false"
+                android:textColor="@color/crema"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/progresoExplorador"
+        style="@android:style/Widget.Material.ProgressBar.Horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:indeterminate="true"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/txtEstadoExplorador"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="20dp"
+        android:text="Cargando directorios…"
+        android:textColor="@color/texto_suave"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <GridView
+        android:id="@+id/gridExplorador"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:horizontalSpacing="8dp"
+        android:numColumns="3"
+        android:padding="10dp"
+        android:stretchMode="columnWidth"
+        android:verticalSpacing="8dp" />
+</LinearLayout>
