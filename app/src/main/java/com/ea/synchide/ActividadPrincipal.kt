@@ -505,6 +505,26 @@ class ActividadPrincipal : Activity() {
             abrirSelectorCarpeta(REQ_CARPETA_RECEPCION, escritura = true)
         }
 
+        btnElegirCarpetaRecepcion.setOnLongClickListener {
+            if (prefs.uriCarpetaRecepcion.isNotBlank()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Restablecer carpeta de recepción")
+                    .setMessage("¿Volver a usar la ruta por defecto /storage/emulated/0/<nombre_cliente>/?")
+                    .setPositiveButton("Restablecer") { _, _ ->
+                        prefs.uriCarpetaRecepcion = ""
+                        prefs.nombreCarpetaRecepcion = "/storage/emulated/0/<nombre_cliente>/"
+                        db.registrarEvento("RED", "Carpeta de recepción restablecida a /storage/emulated/0/<nombre_cliente>/.")
+                        refrescarRed()
+                        mostrarAviso("Ruta por defecto restablecida.")
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                true
+            } else {
+                false
+            }
+        }
+
         btnGenerarCodigo.setOnClickListener {
             if (!ServidorSyncLan.estaActivo()) {
                 prefs.receptorWifiActivo = true
@@ -804,7 +824,15 @@ class ActividadPrincipal : Activity() {
                 txtEstadoBateriaRed.setTextColor(getColor(R.color.rojo_alerta))
                 btnValidarBateriaRed.visibility = View.VISIBLE
             }
-            txtCarpetaRecepcion.text = "Carpeta de recepción: ${prefs.nombreCarpetaRecepcion}"
+            txtCarpetaRecepcion.text = if (prefs.uriCarpetaRecepcion.isBlank()) {
+                if (GestorPermisosAlmacenamiento.tienePermisoCompleto(this)) {
+                    "Carpeta de recepción: /storage/emulated/0/<nombre_cliente>/"
+                } else {
+                    "Carpeta de recepción: interna (activa «Acceso a todos los archivos» para guardar en /storage/emulated/0/<nombre_cliente>/)"
+                }
+            } else {
+                "Carpeta de recepción: ${prefs.nombreCarpetaRecepcion} (mantén pulsado para volver a /storage/emulated/0/)"
+            }
         } finally {
             actualizandoControles = false
         }

@@ -4,8 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.DocumentsContract
 import com.ea.synchide.datos.BaseDatosSync
@@ -121,7 +123,23 @@ object ServidorSyncLan {
     }
 
     /**
-     * Crea o asegura la carpeta de recepción con el nombre del dispositivo Cliente en el Servidor.
+     * Raíz por defecto para guardar archivos recibidos o descargados en el Servidor:
+     * `/storage/emulated/0` (almacenamiento compartido) cuando existe permiso completo,
+     * con respaldo en almacenamiento privado de la app si aún no se concedió.
+     */
+    fun obtenerRaizRecepcionPorDefecto(context: Context): File {
+        if (GestorPermisosAlmacenamiento.tienePermisoCompleto(context)) {
+            val externo = Environment.getExternalStorageDirectory()
+            if (externo != null && (externo.exists() || externo.mkdirs())) {
+                return externo
+            }
+        }
+        return context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+    }
+
+    /**
+     * Crea o asegura la carpeta de recepción con el nombre del dispositivo Cliente en el Servidor
+     * (`/storage/emulated/0/<nombre_cliente>/` por defecto).
      */
     fun asegurarCarpetaRecepcionCliente(context: Context, nombreCliente: String): File? {
         val nombreSeguro = ProtocoloLan.sanitizarSegmento(nombreCliente)
@@ -134,18 +152,18 @@ object ServidorSyncLan {
             } catch (_: Exception) {
             }
         }
-        val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+        val raiz = obtenerRaizRecepcionPorDefecto(context)
         val dirCliente = File(raiz, nombreSeguro)
         if (!dirCliente.exists()) dirCliente.mkdirs()
         return dirCliente
     }
 
     /**
-     * Devuelve el directorio local (File) de recepción para un cliente/carpeta si usa almacenamiento interno,
-     * o null si está guardado en un árbol SAF personalizado.
+     * Devuelve el directorio local (File) de recepción para un cliente/carpeta cuando se usa
+     * almacenamiento directo (`/storage/emulated/0/<nombre_cliente>/<carpetaRemota>` por defecto).
      */
     fun obtenerDirectorioRecepcionLocal(context: Context, nombreCliente: String, carpetaRemota: String): File {
-        val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+        val raiz = obtenerRaizRecepcionPorDefecto(context)
         return File(
             File(raiz, ProtocoloLan.sanitizarSegmento(nombreCliente)),
             ProtocoloLan.sanitizarSegmento(carpetaRemota)
@@ -1114,7 +1132,7 @@ object ServidorSyncLan {
             val base = prefs.nombreCarpetaRecepcion.ifBlank { "Carpeta de recepción" }
             "$base/$nombreClienteSeguro/Descargas/$nombreSeguro"
         } else {
-            val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+            val raiz = obtenerRaizRecepcionPorDefecto(context)
             File(File(File(raiz, nombreClienteSeguro), "Descargas"), nombreSeguro).absolutePath
         }
         return bytes to ubicacion
@@ -1143,7 +1161,7 @@ object ServidorSyncLan {
             }
         }
 
-        val raiz = context.getExternalFilesDir("Recibidos") ?: File(context.filesDir, "Recibidos")
+        val raiz = obtenerRaizRecepcionPorDefecto(context)
         var dir = raiz
         for (seg in rutaCarpetas) {
             dir = File(dir, seg)
@@ -1159,6 +1177,15 @@ object ServidorSyncLan {
         temporal.renameTo(destino)
         if (ultimaModificacion > 0L) {
             destino.setLastModified(ultimaModificacion)
+        }
+        try {
+            MediaScannerConnection.scanFile(
+                context.applicationContext,
+                arrayOf(destino.absolutePath),
+                arrayOf(mimeType),
+                null
+            )
+        } catch (_: Exception) {
         }
         return bytes
     }

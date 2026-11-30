@@ -18,3 +18,5 @@
 - 2026-11-30: Versión `0.0.5-alpha` (`versionCode 5`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.5-alpha`).
 - 2026-11-30: Icono de la app actualizado desde `adjuntos/218984.png` (recortado a 747×747 eliminando borde negro inferior, fondo adaptativo `#2E663C`).
 - 2026-11-30: Versión `0.0.6-alpha` (`versionCode 6`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.6-alpha`).
+- 2026-11-30: Ruta por defecto de recepción/descargas del Servidor cambiada a `/storage/emulated/0/<nombre_cliente>/` (`ServidorSyncLan.obtenerRaizRecepcionPorDefecto` con `MediaScannerConnection` y respaldo interno si falta `MANAGE_EXTERNAL_STORAGE`).
+- 2026-11-30: Versión `0.0.7-alpha` (`versionCode 7`) compilada y publicada en GitHub (`ApostolWario/SyncHide`, release `v0.0.7-alpha`).

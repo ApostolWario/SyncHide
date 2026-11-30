@@ -646,7 +646,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:text="Carpeta de recepción: Recibidos"
+                        android:text="Carpeta de recepción: /storage/emulated/0/&lt;nombre_cliente&gt;/"
                         android:textColor="@color/texto_suave"
                         android:textSize="12sp" />
 
