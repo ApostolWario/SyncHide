@@ -5,11 +5,13 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.Button
@@ -122,6 +124,29 @@ class ActividadExploradorRemoto : Activity() {
         txtTitulo.text = "Cliente: ${cliente.nombre}"
         adaptador = AdaptadorEntradas()
         grid.adapter = adaptador
+
+        val raiz = findViewById<View>(R.id.raizExplorador)
+        val cabecera = findViewById<View>(R.id.cabeceraExplorador)
+        val padTopBase = cabecera.paddingTop
+        val padBottomGridBase = grid.paddingBottom
+        raiz.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                top = sys.top
+                bottom = sys.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            cabecera.setPadding(cabecera.paddingLeft, padTopBase + top, cabecera.paddingRight, cabecera.paddingBottom)
+            grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, padBottomGridBase + bottom)
+            insets
+        }
+        raiz.requestApplyInsets()
     }
 
     private fun configurarEventos() {

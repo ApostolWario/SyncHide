@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/raizVisor"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/violeta_profundo"
@@ -7,6 +8,7 @@
 
     <!-- Barra superior -->
     <LinearLayout
+        android:id="@+id/barraSuperiorVisor"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/violeta_superficie_oscura"
@@ -100,6 +102,7 @@
 
     <!-- Barra inferior de navegación y acciones remotas -->
     <LinearLayout
+        android:id="@+id/barraInferiorVisor"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/violeta_superficie_oscura"

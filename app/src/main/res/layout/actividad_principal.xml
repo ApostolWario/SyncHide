@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/raizPrincipal"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/fondo_pantalla_clara"
@@ -7,14 +8,15 @@
 
     <!-- Encabezado claro y ligero -->
     <LinearLayout
+        android:id="@+id/cabeceraPrincipal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="20dp"
-        android:paddingTop="18dp"
+        android:paddingTop="16dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="10dp">
+        android:paddingBottom="12dp">
 
         <FrameLayout
             android:layout_width="44dp"
@@ -1294,12 +1296,14 @@
 
     <!-- Barra de navegación inferior lavanda con botón central violeta '+' -->
     <FrameLayout
+        android:id="@+id/contenedorBarraInferior"
         android:layout_width="match_parent"
         android:layout_height="76dp"
         android:clipChildren="false"
         android:clipToPadding="false">
 
         <LinearLayout
+            android:id="@+id/barraInferiorNav"
             android:layout_width="match_parent"
             android:layout_height="62dp"
             android:layout_gravity="bottom"

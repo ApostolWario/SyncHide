@@ -17,6 +17,7 @@ import android.os.Looper
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -377,6 +378,53 @@ class ActividadPrincipal : Activity() {
         swBloquearCapturas = findViewById(R.id.swBloquearCapturas)
         txtHistorialEventos = findViewById(R.id.txtHistorialEventos)
         btnLimpiarHistorial = findViewById(R.id.btnLimpiarHistorial)
+        aplicarMargenesSistema()
+    }
+
+    private fun aplicarMargenesSistema() {
+        val raiz = findViewById<View>(R.id.raizPrincipal)
+        val cabecera = findViewById<View>(R.id.cabeceraPrincipal)
+        val contenedorInferior = findViewById<View>(R.id.contenedorBarraInferior)
+        val barraInferior = findViewById<View>(R.id.barraInferiorNav)
+        val padTopBase = cabecera.paddingTop
+        val padBottomBarraBase = barraInferior.paddingBottom
+        val alturaContenedorBase = contenedorInferior.layoutParams.height
+        val alturaBarraBase = barraInferior.layoutParams.height
+
+        raiz.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                top = sys.top
+                bottom = sys.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            cabecera.setPadding(
+                cabecera.paddingLeft,
+                padTopBase + top,
+                cabecera.paddingRight,
+                cabecera.paddingBottom
+            )
+            barraInferior.setPadding(
+                barraInferior.paddingLeft,
+                barraInferior.paddingTop,
+                barraInferior.paddingRight,
+                padBottomBarraBase + bottom
+            )
+            barraInferior.layoutParams = barraInferior.layoutParams.apply {
+                height = alturaBarraBase + bottom
+            }
+            contenedorInferior.layoutParams = contenedorInferior.layoutParams.apply {
+                height = alturaContenedorBase + bottom
+            }
+            insets
+        }
+        raiz.requestApplyInsets()
     }
 
     private fun configurarSpinners() {

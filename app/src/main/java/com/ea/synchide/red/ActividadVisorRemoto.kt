@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -170,6 +172,30 @@ class ActividadVisorRemoto : Activity() {
         btnEliminar = findViewById(R.id.btnEliminarVisor)
 
         findViewById<Button>(R.id.btnCerrarVisor).setOnClickListener { finish() }
+
+        val raiz = findViewById<View>(R.id.raizVisor)
+        val barraSup = findViewById<View>(R.id.barraSuperiorVisor)
+        val barraInf = findViewById<View>(R.id.barraInferiorVisor)
+        val padTopBase = barraSup.paddingTop
+        val padBottomBase = barraInf.paddingBottom
+        raiz.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                top = sys.top
+                bottom = sys.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            barraSup.setPadding(barraSup.paddingLeft, padTopBase + top, barraSup.paddingRight, barraSup.paddingBottom)
+            barraInf.setPadding(barraInf.paddingLeft, barraInf.paddingTop, barraInf.paddingRight, padBottomBase + bottom)
+            insets
+        }
+        raiz.requestApplyInsets()
     }
 
     private fun deshabilitarAcciones() {
