@@ -46,7 +46,10 @@ class ServicioTrabajoSync : JobService() {
         return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean = true
+    override fun onStopJob(params: JobParameters): Boolean {
+        MotorSincronizacion.solicitarCancelacion(applicationContext)
+        return true
+    }
 
     override fun onDestroy() {
         ejecutor.shutdownNow()
@@ -151,7 +154,7 @@ object ProgramadorSync {
 }
 
 /**
- * Restaura la programación y el servicio de detección en caliente tras reiniciar el teléfono.
+ * Restaura la programación de tareas tras reiniciar el teléfono (sin servicio en primer plano ni notificación fija).
  */
 class ReceptorArranque : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -164,17 +167,6 @@ class ReceptorArranque : BroadcastReceiver() {
 
         if (prefs.programacionActiva) {
             ProgramadorSync.aplicarProgramacion(context)
-        }
-        if (prefs.monitorCalienteActivo || prefs.receptorWifiActivo) {
-            try {
-                ServicioMonitor.iniciarORecargar(context)
-            } catch (_: Exception) {
-                BaseDatosSync.obtener(context).registrarEvento(
-                    "SISTEMA",
-                    "Tras reinicio se programó respaldo automático mediante JobScheduler."
-                )
-                ProgramadorSync.programarReanudacionRapida(context)
-            }
         }
     }
 }

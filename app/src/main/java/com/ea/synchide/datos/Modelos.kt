@@ -1,6 +1,21 @@
 package com.ea.synchide.datos
 
 /**
+ * Rol local elegido por el usuario para este teléfono al iniciar la aplicación.
+ */
+enum class RolLocal(val codigo: String, val etiqueta: String) {
+    NO_DEFINIDO("NO_DEFINIDO", "Sin definir"),
+    CLIENTE("CLIENTE", "Cliente"),
+    SERVIDOR("SERVIDOR", "Servidor");
+
+    companion object {
+        fun desdeCodigo(codigo: String?): RolLocal {
+            return entries.firstOrNull { it.codigo == codigo } ?: NO_DEFINIDO
+        }
+    }
+}
+
+/**
  * Rol del dispositivo remoto dentro de la relación de confianza:
  * - Si este dispositivo generó el código (es Servidor), el remoto es CLIENTE.
  * - Si este dispositivo introdujo el código (es Cliente), el remoto es SERVIDOR.
@@ -22,7 +37,7 @@ enum class RolRemoto(val codigo: String, val etiqueta: String) {
  * solo pueden establecerse desde el Servidor.
  */
 enum class DireccionSync(val codigo: String, val etiqueta: String) {
-    CLIENTE_A_SERVIDOR("CLIENTE_A_SERVIDOR", "Cliente → Servidor (caliente)"),
+    CLIENTE_A_SERVIDOR("CLIENTE_A_SERVIDOR", "Cliente → Servidor"),
     SERVIDOR_A_CLIENTE("SERVIDOR_A_CLIENTE", "Servidor → Cliente"),
     BIDIRECCIONAL("BIDIRECCIONAL", "Bidireccional");
 
@@ -160,6 +175,20 @@ enum class ModoProgramacion(val codigo: String) {
 }
 
 /**
+ * Estado en tiempo real de la sincronización activa para la barra de progreso y cancelación.
+ */
+data class ProgresoSincronizacion(
+    val enCurso: Boolean = false,
+    val indeterminado: Boolean = true,
+    val porcentaje: Int = 0,
+    val procesados: Int = 0,
+    val totalArchivos: Int = 0,
+    val archivoActual: String = "",
+    val detalle: String = "",
+    val cancelando: Boolean = false
+)
+
+/**
  * Resumen de una ejecución de sincronización en red local.
  */
 data class ResultadoSincronizacion(
@@ -167,7 +196,8 @@ data class ResultadoSincronizacion(
     val actualizados: Int = 0,
     val omitidos: Int = 0,
     val errores: Int = 0,
-    val mensaje: String = ""
+    val mensaje: String = "",
+    val cancelado: Boolean = false
 ) {
     val totalCambios: Int get() = subidos + actualizados
 }

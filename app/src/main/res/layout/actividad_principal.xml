@@ -73,6 +73,94 @@
             android:visibility="gone" />
     </LinearLayout>
 
+    <!-- Barra persistente de progreso de sincronización y cancelación (visible en todas las pestañas) -->
+    <LinearLayout
+        android:id="@+id/tarjetaProgresoSync"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/fondo_tarjeta"
+        android:elevation="4dp"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/txtProgresoDetalle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Sincronizando…"
+                    android:textColor="@color/tinta"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtProgresoArchivo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="middle"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textColor="@color/tinta_suave"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/txtProgresoPorcentaje"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="0%"
+                android:textColor="@color/violeta"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCancelarSync"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/fondo_boton_peligro"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Cancelar"
+                android:textAllCaps="false"
+                android:textColor="@color/rojo_alerta"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/barraProgresoSync"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="10dp"
+            android:layout_marginTop="10dp"
+            android:indeterminate="false"
+            android:indeterminateTint="@color/violeta"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="@color/lavanda"
+            android:progressTint="@color/violeta" />
+    </LinearLayout>
+
     <!-- Contenido desplazable -->
     <ScrollView
         android:layout_width="match_parent"
@@ -387,7 +475,7 @@
                     android:orientation="vertical" />
             </LinearLayout>
 
-            <!-- ================= PANEL 2: HORARIO Y CALIENTE ================= -->
+            <!-- ================= PANEL 2: HORARIO Y EXCLUSIONES ================= -->
             <LinearLayout
                 android:id="@+id/panelHorario"
                 android:layout_width="match_parent"
@@ -395,7 +483,7 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- Detección en caliente -->
+                <!-- Exclusiones de sincronización (comodines y directorios) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -419,8 +507,8 @@
                                 android:layout_width="20dp"
                                 android:layout_height="20dp"
                                 android:layout_gravity="center"
-                                android:contentDescription="Caliente"
-                                android:src="@drawable/ic_nube_discreta"
+                                android:contentDescription="Exclusiones"
+                                android:src="@drawable/ic_archivo"
                                 android:tint="@color/melocoton_acento" />
                         </FrameLayout>
 
@@ -434,34 +522,86 @@
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="Detección en caliente"
+                                android:text="Exclusiones de sincronización"
                                 android:textColor="@color/tinta"
                                 android:textSize="16sp"
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/txtEstadoMonitor"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Inactivo"
+                                android:text="Omite archivos por comodín y directorios completos"
                                 android:textColor="@color/tinta_suave"
                                 android:textSize="12sp" />
                         </LinearLayout>
-
-                        <Switch
-                            android:id="@+id/swMonitorCaliente"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content" />
                     </LinearLayout>
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Vigila archivos nuevos o modificados en tus carpetas y los envía cifrados por Wi-Fi a los dispositivos vinculados, además de mantener activo el receptor local en segundo plano."
+                        android:layout_marginTop="14dp"
+                        android:text="Extensiones o archivos a obviar (comodines * y ?):"
+                        android:textColor="@color/tinta"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/edtPatronesExcluidos"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/fondo_input"
+                        android:gravity="top|start"
+                        android:hint="Ej: *.pdf, *.tmp, *.log, thumb_*"
+                        android:inputType="textMultiLine"
+                        android:minLines="2"
+                        android:padding="12dp"
+                        android:textColor="@color/tinta"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="Directorios a omitir (nombre o ruta relativa):"
+                        android:textColor="@color/tinta"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/edtDirectoriosExcluidos"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/fondo_input"
+                        android:gravity="top|start"
+                        android:hint="Ej: .thumbnails, cache, WhatsApp/Backups"
+                        android:inputType="textMultiLine"
+                        android:minLines="2"
+                        android:padding="12dp"
+                        android:textColor="@color/tinta"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Separa varios valores con comas o saltos de línea. No distingue mayúsculas."
                         android:textColor="@color/tinta_suave"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnGuardarExclusiones"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/fondo_boton"
+                        android:text="Guardar exclusiones"
+                        android:textAllCaps="false"
+                        android:textColor="@color/blanco"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <!-- Programación de tareas -->
@@ -648,6 +788,72 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <!-- Aviso de permiso de almacenamiento exclusivo del Servidor (para /storage/emulated/0/<cliente>/) -->
+                <LinearLayout
+                    android:id="@+id/tarjetaPermisoAlmacenamientoServidor"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/fondo_tarjeta"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <FrameLayout
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/fondo_chip_azul">
+
+                            <ImageView
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="Permiso"
+                                android:src="@drawable/ic_carpeta"
+                                android:tint="@color/azul_acento" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:layout_weight="1"
+                            android:text="Permiso de almacenamiento del Servidor"
+                            android:textColor="@color/tinta"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Concédelo para guardar descargas y archivos recibidos directamente en /storage/emulated/0/&lt;nombre_cliente&gt;/."
+                        android:textColor="@color/tinta_suave"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnConcederPermisoAlmacenamientoServidor"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/fondo_boton"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="Conceder acceso a archivos"
+                        android:textAllCaps="false"
+                        android:textColor="@color/blanco"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <!-- Tarjeta 1: Este dispositivo y código de vinculación -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -744,7 +950,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:text="Escuchar en Wi-Fi en segundo plano (streaming y archivos)"
+                        android:text="Escuchar en Wi-Fi (recibir archivos y streaming)"
                         android:textColor="@color/tinta" />
 
                     <LinearLayout
@@ -778,83 +984,92 @@
                             android:visibility="gone" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/txtCarpetaRecepcion"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Carpeta de recepción: /storage/emulated/0/&lt;nombre_cliente&gt;/"
-                        android:textColor="@color/tinta_suave"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnElegirCarpetaRecepcion"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginTop="8dp"
-                        android:background="@drawable/fondo_boton_secundario"
-                        android:text="Elegir carpeta donde guardar archivos recibidos"
-                        android:textAllCaps="false"
-                        android:textColor="@color/violeta"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <!-- Código temporal de vinculación -->
+                    <!-- Controles exclusivos del rol Servidor: carpeta de recepción y generación de código -->
                     <LinearLayout
-                        android:id="@+id/cajaCodigoVinculacion"
+                        android:id="@+id/seccionControlesServidor"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:background="@drawable/fondo_tarjeta_oscura"
-                        android:elevation="4dp"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:padding="16dp"
-                        android:visibility="gone">
+                        android:orientation="vertical">
 
                         <TextView
-                            android:layout_width="wrap_content"
+                            android:id="@+id/txtCarpetaRecepcion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Código de vinculación temporal"
-                            android:textColor="@color/violeta_suave_texto"
+                            android:layout_marginTop="10dp"
+                            android:text="Carpeta de recepción: /storage/emulated/0/&lt;nombre_cliente&gt;/"
+                            android:textColor="@color/tinta_suave"
                             android:textSize="12sp" />
 
-                        <TextView
-                            android:id="@+id/txtCodigoVinculacion"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:letterSpacing="0.2"
-                            android:text="000 000"
-                            android:textColor="@color/blanco"
-                            android:textSize="30sp"
+                        <Button
+                            android:id="@+id/btnElegirCarpetaRecepcion"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/fondo_boton_secundario"
+                            android:text="Elegir carpeta donde guardar archivos recibidos"
+                            android:textAllCaps="false"
+                            android:textColor="@color/violeta"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
 
-                        <TextView
-                            android:id="@+id/txtExpiraCodigo"
-                            android:layout_width="wrap_content"
+                        <!-- Código temporal de vinculación -->
+                        <LinearLayout
+                            android:id="@+id/cajaCodigoVinculacion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="Expira en 180 s"
-                            android:textColor="@color/violeta_suave_texto"
-                            android:textSize="12sp" />
-                    </LinearLayout>
+                            android:layout_marginTop="14dp"
+                            android:background="@drawable/fondo_tarjeta_oscura"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:padding="16dp"
+                            android:visibility="gone">
 
-                    <Button
-                        android:id="@+id/btnGenerarCodigo"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/fondo_boton"
-                        android:text="Generar código de vinculación (6 dígitos)"
-                        android:textAllCaps="false"
-                        android:textColor="@color/blanco"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Código de vinculación temporal"
+                                android:textColor="@color/violeta_suave_texto"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/txtCodigoVinculacion"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:letterSpacing="0.2"
+                                android:text="000 000"
+                                android:textColor="@color/blanco"
+                                android:textSize="30sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/txtExpiraCodigo"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="Expira en 180 s"
+                                android:textColor="@color/violeta_suave_texto"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btnGenerarCodigo"
+                            android:layout_width="match_parent"
+                            android:layout_height="46dp"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/fondo_boton"
+                            android:text="Generar código de vinculación (6 dígitos)"
+                            android:textAllCaps="false"
+                            android:textColor="@color/blanco"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- Sección 2: Descubrimiento de otros SyncHide en Wi-Fi -->
+                <!-- Sección 2: Descubrimiento de Servidores (exclusivo del Cliente) -->
                 <LinearLayout
+                    android:id="@+id/tarjetaDescubiertosCliente"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -872,7 +1087,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Detectados en tu Wi-Fi"
+                            android:text="Servidores detectados en tu Wi-Fi"
                             android:textColor="@color/tinta"
                             android:textSize="16sp"
                             android:textStyle="bold" />
@@ -956,6 +1171,7 @@
                         android:orientation="horizontal">
 
                         <TextView
+                            android:id="@+id/txtTituloConfianza"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="Dispositivos vinculados"
@@ -1003,6 +1219,7 @@
                     android:padding="16dp">
 
                     <TextView
+                        android:id="@+id/txtAyudaVinculacion"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/ayuda_vinculacion_wifi"
@@ -1018,6 +1235,71 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
+
+                <!-- Rol del dispositivo -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/fondo_tarjeta"
+                    android:elevation="2dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="16dp">
+
+                    <FrameLayout
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
+                        android:background="@drawable/fondo_chip_lavanda">
+
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="Rol"
+                            android:src="@drawable/ic_nube_discreta"
+                            android:tint="@color/violeta" />
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Rol de este dispositivo"
+                            android:textColor="@color/tinta"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtRolActualDispositivo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Modo Cliente"
+                            android:textColor="@color/violeta"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnCambiarRolDispositivo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:background="@drawable/fondo_boton_secundario"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="Cambiar rol"
+                        android:textAllCaps="false"
+                        android:textColor="@color/violeta"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <!-- PIN -->
                 <LinearLayout
@@ -1335,6 +1617,19 @@
                 android:text="@string/tab_horario"
                 android:textColor="@color/tinta_suave"
                 android:textSize="12sp" />
+
+            <!-- Pestaña izquierda simétrica usada exclusivamente en Modo Servidor -->
+            <TextView
+                android:id="@+id/tabClientesServidor"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/tab_clientes"
+                android:textColor="@color/blanco"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <!-- Espacio reservado para el botón central '+' -->
             <View

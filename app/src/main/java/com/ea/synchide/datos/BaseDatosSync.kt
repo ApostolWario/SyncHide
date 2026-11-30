@@ -423,6 +423,8 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
 
     // --- Historial de eventos ---
 
+    private val contadorInsercionesEvento = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun registrarEvento(tipo: String, mensaje: String) {
         val db = writableDatabase
         val cv = ContentValues().apply {
@@ -431,13 +433,15 @@ class BaseDatosSync(context: Context) : SQLiteOpenHelper(
             put("mensaje", mensaje)
         }
         db.insert("historial_eventos", null, cv)
-        db.execSQL(
-            """
-            DELETE FROM historial_eventos WHERE id NOT IN (
-                SELECT id FROM historial_eventos ORDER BY timestamp DESC LIMIT 150
+        if (contadorInsercionesEvento.incrementAndGet() % 25 == 0) {
+            db.execSQL(
+                """
+                DELETE FROM historial_eventos WHERE id NOT IN (
+                    SELECT id FROM historial_eventos ORDER BY timestamp DESC LIMIT 500
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
+        }
     }
 
     fun listarEventos(limite: Int = 50): List<RegistroEvento> {

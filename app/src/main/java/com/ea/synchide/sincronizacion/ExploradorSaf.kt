@@ -24,6 +24,95 @@ data class ArchivoLocalSaf(
 )
 
 /**
+ * Filtros de exclusión por comodines de archivo (ej. *.pdf, *.tmp, temp_*)
+ * y nombres o rutas relativas de directorios a omitir (ej. .thumbnails, cache, WhatsApp/Backups).
+ */
+data class FiltroExclusion(
+    val patronesArchivo: List<Regex> = emptyList(),
+    val directorios: List<String> = emptyList()
+) {
+    fun debeOmitirDirectorio(nombreDir: String, rutaRelativaDir: String): Boolean {
+        if (directorios.isEmpty()) return false
+        val nombreLower = nombreDir.lowercase()
+        val rutaLower = rutaRelativaDir.replace('\\', '/').trim('/').lowercase()
+        for (ex in directorios) {
+            if (ex.contains('/')) {
+                if (rutaLower == ex ||
+                    rutaLower.startsWith("$ex/") ||
+                    rutaLower.endsWith("/$ex") ||
+                    rutaLower.contains("/$ex/")
+                ) {
+                    return true
+                }
+            } else {
+                if (nombreLower == ex ||
+                    rutaLower == ex ||
+                    rutaLower.startsWith("$ex/") ||
+                    rutaLower.endsWith("/$ex") ||
+                    rutaLower.contains("/$ex/")
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun debeOmitirArchivo(nombreArchivo: String, rutaRelativa: String): Boolean {
+        if (patronesArchivo.isEmpty()) return false
+        for (regex in patronesArchivo) {
+            if (regex.matches(nombreArchivo) || regex.matches(rutaRelativa)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    companion object {
+        val VACIO = FiltroExclusion()
+
+        fun desdeTexto(patronesRaw: String, directoriosRaw: String): FiltroExclusion {
+            val separadores = Regex("[,;\\r\\n]+")
+            val patrones = patronesRaw.split(separadores)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { compilarComodin(it) }
+
+            val dirs = directoriosRaw.split(separadores)
+                .map { it.replace('\\', '/').trim().trim('/').lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+            return FiltroExclusion(patrones, dirs)
+        }
+
+        private fun compilarComodin(patronEntrada: String): Regex {
+            val patron = if (patronEntrada.startsWith(".") &&
+                !patronEntrada.contains('*') &&
+                !patronEntrada.contains('?')
+            ) {
+                "*$patronEntrada"
+            } else {
+                patronEntrada
+            }
+            val sb = StringBuilder("^")
+            for (ch in patron) {
+                when (ch) {
+                    '*' -> sb.append(".*")
+                    '?' -> sb.append(".")
+                    '\\', '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> {
+                        sb.append('\\').append(ch)
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            sb.append("$")
+            return Regex(sb.toString(), RegexOption.IGNORE_CASE)
+        }
+    }
+}
+
+/**
  * Explora directorios seleccionados por Storage Access Framework (content://)
  * o rutas locales directas (path:DCIM/Camera) dentro del almacenamiento compartido.
  */
@@ -196,27 +285,32 @@ object ExploradorSaf {
     }
 
     /**
-     * Lista todos los archivos (no carpetas) dentro del directorio indicado (SAF o path:).
+     * Lista todos los archivos (no carpetas) dentro del directorio indicado (SAF o path:),
+     * omitiendo directorios y archivos que coincidan con [filtro].
      */
     fun listarArchivos(
         context: Context,
         uriOPath: String,
-        incluirSubcarpetas: Boolean
+        incluirSubcarpetas: Boolean,
+        filtro: FiltroExclusion = FiltroExclusion.VACIO,
+        estaCancelado: () -> Boolean = { false }
     ): List<ArchivoLocalSaf> {
         if (esRutaLocalDirecta(uriOPath)) {
             val dir = resolverArchivoEnAlmacenamiento(uriOPath.removePrefix(PREFIJO_RUTA_LOCAL))
-            return listarArchivosEnDirectorio(dir, incluirSubcarpetas)
+            return listarArchivosEnDirectorio(dir, incluirSubcarpetas, filtro, estaCancelado)
         }
-        return listarArchivos(context, Uri.parse(uriOPath), incluirSubcarpetas)
+        return listarArchivos(context, Uri.parse(uriOPath), incluirSubcarpetas, filtro, estaCancelado)
     }
 
     fun listarArchivosEnDirectorio(
         directorio: File,
-        incluirSubcarpetas: Boolean
+        incluirSubcarpetas: Boolean,
+        filtro: FiltroExclusion = FiltroExclusion.VACIO,
+        estaCancelado: () -> Boolean = { false }
     ): List<ArchivoLocalSaf> {
         val resultado = mutableListOf<ArchivoLocalSaf>()
         if (!directorio.exists() || !directorio.isDirectory) return resultado
-        recorrerDirectorioFile(directorio, "", incluirSubcarpetas, resultado)
+        recorrerDirectorioFile(directorio, "", incluirSubcarpetas, filtro, estaCancelado, resultado)
         return resultado
     }
 
@@ -224,18 +318,23 @@ object ExploradorSaf {
         dir: File,
         prefijoRelativo: String,
         incluirSubcarpetas: Boolean,
+        filtro: FiltroExclusion,
+        estaCancelado: () -> Boolean,
         acumulado: MutableList<ArchivoLocalSaf>
     ) {
+        if (estaCancelado()) return
         val hijos = dir.listFiles() ?: return
         for (hijo in hijos) {
+            if (estaCancelado()) return
             val nombre = hijo.name
             if (nombre.isBlank() || nombre == "." || nombre == ".." || esArchivoTemporalSyncHide(nombre)) continue
             val rutaRel = if (prefijoRelativo.isEmpty()) nombre else "$prefijoRelativo/$nombre"
             if (hijo.isDirectory) {
-                if (incluirSubcarpetas) {
-                    recorrerDirectorioFile(hijo, rutaRel, true, acumulado)
+                if (incluirSubcarpetas && !filtro.debeOmitirDirectorio(nombre, rutaRel)) {
+                    recorrerDirectorioFile(hijo, rutaRel, true, filtro, estaCancelado, acumulado)
                 }
             } else if (hijo.isFile) {
+                if (filtro.debeOmitirArchivo(nombre, rutaRel)) continue
                 acumulado.add(
                     ArchivoLocalSaf(
                         uriDocumento = Uri.fromFile(hijo),
@@ -255,11 +354,13 @@ object ExploradorSaf {
     fun listarArchivos(
         context: Context,
         treeUri: Uri,
-        incluirSubcarpetas: Boolean
+        incluirSubcarpetas: Boolean,
+        filtro: FiltroExclusion = FiltroExclusion.VACIO,
+        estaCancelado: () -> Boolean = { false }
     ): List<ArchivoLocalSaf> {
         val resultado = mutableListOf<ArchivoLocalSaf>()
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        recorrerNivel(context, treeUri, rootDocId, "", incluirSubcarpetas, resultado)
+        recorrerNivel(context, treeUri, rootDocId, "", incluirSubcarpetas, filtro, estaCancelado, resultado)
         return resultado
     }
 
@@ -269,8 +370,11 @@ object ExploradorSaf {
         parentDocId: String,
         prefijoRelativo: String,
         incluirSubcarpetas: Boolean,
+        filtro: FiltroExclusion,
+        estaCancelado: () -> Boolean,
         acumulado: MutableList<ArchivoLocalSaf>
     ) {
+        if (estaCancelado()) return
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         context.contentResolver.query(childrenUri, PROYECCION_DOC, null, null, null)?.use { cursor ->
             val idxId = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
@@ -280,6 +384,7 @@ object ExploradorSaf {
             val idxMod = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
             while (cursor.moveToNext()) {
+                if (estaCancelado()) return
                 val docId = if (idxId >= 0) cursor.getString(idxId) else continue
                 val nombre = if (idxNombre >= 0) cursor.getString(idxNombre) else continue
                 if (nombre.isNullOrBlank() || nombre == "." || nombre == ".." || esArchivoTemporalSyncHide(nombre)) continue
@@ -288,10 +393,11 @@ object ExploradorSaf {
                 val rutaRel = if (prefijoRelativo.isEmpty()) nombre else "$prefijoRelativo/$nombre"
 
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    if (incluirSubcarpetas) {
-                        recorrerNivel(context, treeUri, docId, rutaRel, true, acumulado)
+                    if (incluirSubcarpetas && !filtro.debeOmitirDirectorio(nombre, rutaRel)) {
+                        recorrerNivel(context, treeUri, docId, rutaRel, true, filtro, estaCancelado, acumulado)
                     }
                 } else {
+                    if (filtro.debeOmitirArchivo(nombre, rutaRel)) continue
                     val tamano = if (idxTam >= 0 && !cursor.isNull(idxTam)) cursor.getLong(idxTam) else -1L
                     val mod = if (idxMod >= 0 && !cursor.isNull(idxMod)) cursor.getLong(idxMod) else 0L
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)

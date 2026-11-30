@@ -57,6 +57,12 @@ class PreferenciasSeguras(context: Context) {
         get() = prefs.getBoolean(CLAVE_RECEPTOR_WIFI, true)
         set(value) = prefs.edit().putBoolean(CLAVE_RECEPTOR_WIFI, value).apply()
 
+    var rolLocal: RolLocal
+        get() = RolLocal.desdeCodigo(prefs.getString(CLAVE_ROL_LOCAL, null))
+        set(value) = prefs.edit().putString(CLAVE_ROL_LOCAL, value.codigo).apply()
+
+    fun tieneRolDefinido(): Boolean = rolLocal != RolLocal.NO_DEFINIDO
+
     var uriCarpetaRecepcion: String
         get() = prefs.getString(CLAVE_URI_RECEPCION, "") ?: ""
         set(value) = prefs.edit().putString(CLAVE_URI_RECEPCION, value).apply()
@@ -181,6 +187,16 @@ class PreferenciasSeguras(context: Context) {
         get() = prefs.getString(CLAVE_ULTIMO_RESUMEN, "Sin sincronizaciones todavía") ?: ""
         set(value) = prefs.edit().putString(CLAVE_ULTIMO_RESUMEN, value).apply()
 
+    // --- Exclusiones de sincronización (comodines y directorios) ---
+
+    var patronesExcluidos: String
+        get() = prefs.getString(CLAVE_PATRONES_EXCLUIDOS, "") ?: ""
+        set(value) = prefs.edit().putString(CLAVE_PATRONES_EXCLUIDOS, value.trim()).apply()
+
+    var directoriosExcluidos: String
+        get() = prefs.getString(CLAVE_DIRECTORIOS_EXCLUIDOS, "") ?: ""
+        set(value) = prefs.edit().putString(CLAVE_DIRECTORIOS_EXCLUIDOS, value.trim()).apply()
+
     // --- Cifrado con Android Keystore ---
 
     fun cifrarSecreto(plano: String): String {
@@ -270,6 +286,7 @@ class PreferenciasSeguras(context: Context) {
         private const val CLAVE_NOMBRE_DISPOSITIVO = "lan_nombre_dispositivo"
         private const val CLAVE_PUERTO_LAN = "lan_puerto_servidor"
         private const val CLAVE_RECEPTOR_WIFI = "lan_receptor_activo"
+        private const val CLAVE_ROL_LOCAL = "rol_local_dispositivo"
         private const val CLAVE_URI_RECEPCION = "lan_uri_recepcion"
         private const val CLAVE_NOMBRE_RECEPCION = "lan_nombre_recepcion"
 
@@ -292,6 +309,8 @@ class PreferenciasSeguras(context: Context) {
         private const val CLAVE_INICIAR_SISTEMA = "iniciar_con_sistema"
         private const val CLAVE_ULTIMA_SYNC_GLOBAL = "ultima_sync_global"
         private const val CLAVE_ULTIMO_RESUMEN = "ultimo_resumen_global"
+        private const val CLAVE_PATRONES_EXCLUIDOS = "patrones_excluidos"
+        private const val CLAVE_DIRECTORIOS_EXCLUIDOS = "directorios_excluidos"
     }
 }
 

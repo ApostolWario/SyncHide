@@ -15,7 +15,10 @@
     <string name="tab_carpetas">Carpetas</string>
     <string name="tab_horario">Horario</string>
     <string name="tab_red">Red Wi-Fi</string>
+    <string name="tab_clientes">Clientes</string>
     <string name="tab_seguridad">Oculto</string>
 
-    <string name="ayuda_vinculacion_wifi">Roles y vinculación en red Wi-Fi:\n1. Quien genera el código de 6 dígitos actúa como SERVIDOR y crea automáticamente una carpeta con el nombre del cliente.\n2. Quien introduce el código actúa como CLIENTE (por defecto sincroniza en caliente hacia el servidor).\n3. Concede permiso de almacenamiento en el cliente para que el servidor pueda explorar sus carpetas, ver fotos/vídeos en streaming con miniaturas y cambiar carpetas o dirección (Servidor→Cliente / Bidireccional).</string>
+    <string name="ayuda_vinculacion_wifi">Roles y vinculación en red Wi-Fi:\n1. En el equipo Servidor genera el código temporal de 6 dígitos.\n2. En el equipo Cliente pulsa «Buscar en Wi-Fi» (o «Por IP manual») e introduce ese código.\n3. Concede permiso de almacenamiento para sincronizar archivos y permitir exploración remota.</string>
+    <string name="ayuda_rol_cliente">Modo Cliente:\n1. Concede «Acceso a todos los archivos» para sincronizar carpetas y permitir al Servidor explorar tus archivos.\n2. Abre SyncHide en tu equipo Servidor, genera el código de 6 dígitos y vincúlate desde «Buscar en Wi-Fi» o «Por IP manual».\n3. Selecciona carpetas en la pestaña Carpetas y configura horarios o exclusiones (*.pdf, directorios) en Horario.</string>
+    <string name="ayuda_rol_servidor">Modo Servidor:\n1. Pulsa «Generar código de vinculación» (o el botón central +) y escribe los 6 dígitos en tu dispositivo Cliente.\n2. Concede «Acceso a todos los archivos» para guardar descargas y sincronizaciones en /storage/emulated/0/&lt;nombre_cliente&gt;/.\n3. Pulsa «Explorar archivos, miniaturas y carpetas sync» en cualquier Cliente vinculado para ver fotos/vídeos en streaming, descargar, renombrar, eliminar o gestionar sus carpetas remotas.</string>
 </resources>

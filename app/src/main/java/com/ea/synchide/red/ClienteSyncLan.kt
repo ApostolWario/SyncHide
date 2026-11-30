@@ -58,6 +58,18 @@ object ClienteSyncLan {
     private const val TIMEOUT_CONEXION_MS = 8_000
     private const val TIMEOUT_LECTURA_MS = 60_000
 
+    @Volatile
+    private var socketTransferenciaActivo: Socket? = null
+
+    fun cancelarTransferenciaActiva() {
+        val s = socketTransferenciaActivo
+        socketTransferenciaActivo = null
+        try {
+            s?.close()
+        } catch (_: Exception) {
+        }
+    }
+
     /**
      * Quien introduce el código adopta el rol CLIENTE y guarda al dispositivo remoto como SERVIDOR.
      */
@@ -157,7 +169,9 @@ object ClienteSyncLan {
         mimeType: String,
         tamano: Long,
         ultimaModificacion: Long,
-        abrirEntrada: () -> InputStream?
+        abrirEntrada: () -> InputStream?,
+        estaCancelado: () -> Boolean = { false },
+        alAvanzarBytes: ((Long) -> Unit)? = null
     ) {
         enviarArchivoGenerico(
             context = context,
@@ -168,7 +182,9 @@ object ClienteSyncLan {
             mimeType = mimeType,
             tamano = tamano,
             ultimaModificacion = ultimaModificacion,
-            abrirEntrada = abrirEntrada
+            abrirEntrada = abrirEntrada,
+            estaCancelado = estaCancelado,
+            alAvanzarBytes = alAvanzarBytes
         )
     }
 
@@ -183,7 +199,9 @@ object ClienteSyncLan {
         mimeType: String,
         tamano: Long,
         ultimaModificacion: Long,
-        abrirEntrada: () -> InputStream?
+        abrirEntrada: () -> InputStream?,
+        estaCancelado: () -> Boolean = { false },
+        alAvanzarBytes: ((Long) -> Unit)? = null
     ) {
         enviarArchivoGenerico(
             context = context,
@@ -194,7 +212,9 @@ object ClienteSyncLan {
             mimeType = mimeType,
             tamano = tamano,
             ultimaModificacion = ultimaModificacion,
-            abrirEntrada = abrirEntrada
+            abrirEntrada = abrirEntrada,
+            estaCancelado = estaCancelado,
+            alAvanzarBytes = alAvanzarBytes
         )
     }
 
@@ -207,8 +227,11 @@ object ClienteSyncLan {
         mimeType: String,
         tamano: Long,
         ultimaModificacion: Long,
-        abrirEntrada: () -> InputStream?
+        abrirEntrada: () -> InputStream?,
+        estaCancelado: () -> Boolean = { false },
+        alAvanzarBytes: ((Long) -> Unit)? = null
     ) {
+        if (estaCancelado()) throw TransferenciaCanceladaException()
         val prefs = PreferenciasSeguras(context)
         val claveBytes = CriptoLan.decodificarBase64(peer.claveCompartidaBase64)
         val ts = System.currentTimeMillis()
@@ -221,41 +244,61 @@ object ClienteSyncLan {
             ?: throw IllegalStateException("No se pudo leer el archivo local '$rutaRelativa'.")
 
         flujoLocal.use { input ->
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(peer.ultimaIp, peer.puerto), TIMEOUT_CONEXION_MS)
-                socket.soTimeout = TIMEOUT_LECTURA_MS
+            val socket = Socket()
+            socketTransferenciaActivo = socket
+            try {
+                socket.use { s ->
+                    if (estaCancelado()) throw TransferenciaCanceladaException()
+                    s.connect(InetSocketAddress(peer.ultimaIp, peer.puerto), TIMEOUT_CONEXION_MS)
+                    s.soTimeout = TIMEOUT_LECTURA_MS
 
-                val salida = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-                val entrada = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                    val salida = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                    val entrada = DataInputStream(BufferedInputStream(s.getInputStream()))
 
-                ProtocoloLan.escribirJson(
-                    salida,
-                    JSONObject().apply {
-                        put("accion", accion)
-                        put("idDispositivo", prefs.idDispositivoLocal)
-                        put("nombre", prefs.nombreDispositivoLocal)
-                        put("puerto", puertoLocal)
-                        put("carpetaRemota", carpetaRemota)
-                        put("rutaRelativa", rutaRelativa)
-                        put("mimeType", mimeType)
-                        put("tamano", tamano)
-                        put("ultimaModificacion", ultimaModificacion)
-                        put("timestamp", ts)
-                        put("nonce", nonce)
-                        put("firma", firma)
+                    ProtocoloLan.escribirJson(
+                        salida,
+                        JSONObject().apply {
+                            put("accion", accion)
+                            put("idDispositivo", prefs.idDispositivoLocal)
+                            put("nombre", prefs.nombreDispositivoLocal)
+                            put("puerto", puertoLocal)
+                            put("carpetaRemota", carpetaRemota)
+                            put("rutaRelativa", rutaRelativa)
+                            put("mimeType", mimeType)
+                            put("tamano", tamano)
+                            put("ultimaModificacion", ultimaModificacion)
+                            put("timestamp", ts)
+                            put("nonce", nonce)
+                            put("firma", firma)
+                        }
+                    )
+
+                    val respReady = ProtocoloLan.leerJson(entrada)
+                    if (respReady.optString("estado") != "READY") {
+                        throw IllegalStateException(respReady.optString("mensaje", "El destino rechazó el archivo."))
                     }
-                )
 
-                val respReady = ProtocoloLan.leerJson(entrada)
-                if (respReady.optString("estado") != "READY") {
-                    throw IllegalStateException(respReady.optString("mensaje", "El destino rechazó el archivo."))
+                    CriptoLan.enviarFlujoCifrado(
+                        salida = salida,
+                        entradaArchivo = input,
+                        claveBytes = claveBytes,
+                        estaCancelado = estaCancelado,
+                        alAvanzarBytes = alAvanzarBytes
+                    )
+
+                    val respFinal = ProtocoloLan.leerJson(entrada)
+                    if (respFinal.optString("estado") != "UPLOAD_OK") {
+                        throw IllegalStateException(respFinal.optString("mensaje", "Error confirmando la recepción."))
+                    }
                 }
-
-                CriptoLan.enviarFlujoCifrado(salida, input, claveBytes)
-
-                val respFinal = ProtocoloLan.leerJson(entrada)
-                if (respFinal.optString("estado") != "UPLOAD_OK") {
-                    throw IllegalStateException(respFinal.optString("mensaje", "Error confirmando la recepción."))
+            } catch (e: TransferenciaCanceladaException) {
+                throw e
+            } catch (e: Exception) {
+                if (estaCancelado()) throw TransferenciaCanceladaException()
+                throw e
+            } finally {
+                if (socketTransferenciaActivo === socket) {
+                    socketTransferenciaActivo = null
                 }
             }
         }

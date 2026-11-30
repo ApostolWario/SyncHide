@@ -1,6 +1,5 @@
 package com.ea.synchide
 
-import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
@@ -8,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +38,7 @@ import com.ea.synchide.datos.EstiloWidget
 import com.ea.synchide.datos.ModoProgramacion
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.ResultadoSincronizacion
+import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.RolRemoto
 import com.ea.synchide.datos.SesionBloqueo
 import com.ea.synchide.red.ActividadExploradorRemoto
@@ -54,7 +53,6 @@ import com.ea.synchide.seguridad.GestorVisibilidad
 import com.ea.synchide.sincronizacion.ExploradorSaf
 import com.ea.synchide.sincronizacion.MotorSincronizacion
 import com.ea.synchide.sincronizacion.ProgramadorSync
-import com.ea.synchide.sincronizacion.ServicioMonitor
 import com.ea.synchide.widget.WidgetAcceso
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,9 +76,11 @@ class ActividadPrincipal : Activity() {
     private var receptorRegistrado = false
 
     // Cabecera y pestañas
+    private lateinit var txtSubtituloCabecera: TextView
     private lateinit var btnBloquearAhora: Button
     private lateinit var tabCarpetas: TextView
     private lateinit var tabHorario: TextView
+    private lateinit var tabClientesServidor: TextView
     private lateinit var tabRed: TextView
     private lateinit var tabSeguridad: TextView
     private lateinit var btnFabAccionRapida: TextView
@@ -106,9 +106,18 @@ class ActividadPrincipal : Activity() {
     private lateinit var txtSinCarpetas: TextView
     private lateinit var contenedorCarpetas: LinearLayout
 
-    // Panel Horario
-    private lateinit var swMonitorCaliente: Switch
-    private lateinit var txtEstadoMonitor: TextView
+    // Barra global de progreso y cancelación
+    private lateinit var tarjetaProgresoSync: LinearLayout
+    private lateinit var txtProgresoDetalle: TextView
+    private lateinit var txtProgresoArchivo: TextView
+    private lateinit var txtProgresoPorcentaje: TextView
+    private lateinit var btnCancelarSync: Button
+    private lateinit var barraProgresoSync: ProgressBar
+
+    // Panel Horario y Exclusiones
+    private lateinit var edtPatronesExcluidos: EditText
+    private lateinit var edtDirectoriosExcluidos: EditText
+    private lateinit var btnGuardarExclusiones: Button
     private lateinit var swProgramacionActiva: Switch
     private lateinit var txtResumenHorario: TextView
     private lateinit var rgModoHorario: RadioGroup
@@ -124,28 +133,36 @@ class ActividadPrincipal : Activity() {
     private lateinit var btnGuardarHorario: Button
 
     // Panel Red Wi-Fi
+    private lateinit var tarjetaPermisoAlmacenamientoServidor: LinearLayout
+    private lateinit var btnConcederPermisoAlmacenamientoServidor: Button
     private lateinit var txtInfoDispositivoLocal: TextView
     private lateinit var edtNombreDispositivo: EditText
     private lateinit var btnGuardarNombreDispositivo: Button
     private lateinit var swReceptorWifi: Switch
     private lateinit var txtEstadoBateriaRed: TextView
     private lateinit var btnValidarBateriaRed: Button
+    private lateinit var seccionControlesServidor: LinearLayout
     private lateinit var txtCarpetaRecepcion: TextView
     private lateinit var btnElegirCarpetaRecepcion: Button
     private lateinit var cajaCodigoVinculacion: LinearLayout
     private lateinit var txtCodigoVinculacion: TextView
     private lateinit var txtExpiraCodigo: TextView
     private lateinit var btnGenerarCodigo: Button
+    private lateinit var tarjetaDescubiertosCliente: LinearLayout
     private lateinit var txtContadorDescubiertos: TextView
     private lateinit var btnBuscarDispositivos: Button
     private lateinit var btnVincularManualIp: Button
     private lateinit var txtSinDescubiertos: TextView
     private lateinit var contenedorDescubiertos: LinearLayout
+    private lateinit var txtTituloConfianza: TextView
     private lateinit var txtContadorConfianza: TextView
     private lateinit var txtSinConfianza: TextView
     private lateinit var contenedorConfianza: LinearLayout
+    private lateinit var txtAyudaVinculacion: TextView
 
     // Panel Seguridad
+    private lateinit var txtRolActualDispositivo: TextView
+    private lateinit var btnCambiarRolDispositivo: Button
     private lateinit var txtEstadoPin: TextView
     private lateinit var btnConfigurarPin: Button
     private lateinit var btnEliminarPin: Button
@@ -161,7 +178,12 @@ class ActividadPrincipal : Activity() {
 
     private val receptorActualizacion = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            refrescarTodo()
+            if (intent?.action == MotorSincronizacion.ACCION_PROGRESO_SYNC) {
+                actualizarBarraProgresoSync()
+            } else {
+                actualizarBarraProgresoSync()
+                refrescarTodo()
+            }
         }
     }
 
@@ -192,23 +214,28 @@ class ActividadPrincipal : Activity() {
             lanzarPantallaDesbloqueo()
             return
         }
+        if (!prefs.tieneRolDefinido()) {
+            lanzarSeleccionRol()
+            return
+        }
 
         aplicarFlagSegura()
         setContentView(R.layout.actividad_principal)
         enlazarVistas()
         configurarSpinners()
         configurarEventos()
+        aplicarInterfazSegunRol()
 
+        prefs.monitorCalienteActivo = false
         if (prefs.receptorWifiActivo) {
             ServidorSyncLan.iniciar(this)
         }
-        if (prefs.receptorWifiActivo || prefs.monitorCalienteActivo) {
-            ServicioMonitor.sincronizarEstadoServicio(this)
-        }
         DescubridorLan.iniciarBusqueda(this)
 
-        pestanaActual = intent?.getIntExtra(EXTRA_TAB_INICIAL, TAB_CARPETAS) ?: TAB_CARPETAS
+        val tabPorDefecto = if (prefs.rolLocal == RolLocal.SERVIDOR) TAB_RED else TAB_CARPETAS
+        pestanaActual = intent?.getIntExtra(EXTRA_TAB_INICIAL, tabPorDefecto) ?: tabPorDefecto
         mostrarPestana(pestanaActual)
+        actualizarBarraProgresoSync()
         refrescarTodo()
     }
 
@@ -227,15 +254,19 @@ class ActividadPrincipal : Activity() {
             lanzarPantallaDesbloqueo()
             return
         }
+        if (!prefs.tieneRolDefinido()) {
+            lanzarSeleccionRol()
+            return
+        }
         SesionBloqueo.registrarActividad()
         registrarReceptorUi()
+        aplicarInterfazSegunRol()
         if (prefs.receptorWifiActivo && !ServidorSyncLan.estaActivo()) {
             ServidorSyncLan.iniciar(this)
         }
-        if (prefs.receptorWifiActivo || prefs.monitorCalienteActivo) {
-            ServicioMonitor.sincronizarEstadoServicio(this)
-        }
         DescubridorLan.iniciarBusqueda(this)
+        mostrarPestana(pestanaActual)
+        actualizarBarraProgresoSync()
         refrescarTodo()
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         handlerUi.post(refrescoCuentaAtrasCodigo)
@@ -244,7 +275,7 @@ class ActividadPrincipal : Activity() {
     override fun onPause() {
         handlerUi.removeCallbacks(refrescoCuentaAtrasCodigo)
         anularReceptorUi()
-        if (!prefs.monitorCalienteActivo && !prefs.receptorWifiActivo) {
+        if (!prefs.receptorWifiActivo) {
             DescubridorLan.detenerBusqueda()
         }
         super.onPause()
@@ -273,6 +304,14 @@ class ActividadPrincipal : Activity() {
         finish()
     }
 
+    private fun lanzarSeleccionRol() {
+        val intent = Intent(this, ActividadSeleccionRol::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        startActivity(intent)
+        finish()
+    }
+
     private fun aplicarFlagSegura() {
         if (prefs.bloquearCapturas) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -283,7 +322,10 @@ class ActividadPrincipal : Activity() {
 
     private fun registrarReceptorUi() {
         if (receptorRegistrado) return
-        val filtro = IntentFilter(MotorSincronizacion.ACCION_ACTUALIZAR_UI)
+        val filtro = IntentFilter().apply {
+            addAction(MotorSincronizacion.ACCION_ACTUALIZAR_UI)
+            addAction(MotorSincronizacion.ACCION_PROGRESO_SYNC)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(receptorActualizacion, filtro, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -303,9 +345,11 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun enlazarVistas() {
+        txtSubtituloCabecera = findViewById(R.id.txtSubtituloCabecera)
         btnBloquearAhora = findViewById(R.id.btnBloquearAhora)
         tabCarpetas = findViewById(R.id.tabCarpetas)
         tabHorario = findViewById(R.id.tabHorario)
+        tabClientesServidor = findViewById(R.id.tabClientesServidor)
         tabRed = findViewById(R.id.tabRed)
         tabSeguridad = findViewById(R.id.tabSeguridad)
         btnFabAccionRapida = findViewById(R.id.btnFabAccionRapida)
@@ -329,8 +373,16 @@ class ActividadPrincipal : Activity() {
         txtSinCarpetas = findViewById(R.id.txtSinCarpetas)
         contenedorCarpetas = findViewById(R.id.contenedorCarpetas)
 
-        swMonitorCaliente = findViewById(R.id.swMonitorCaliente)
-        txtEstadoMonitor = findViewById(R.id.txtEstadoMonitor)
+        tarjetaProgresoSync = findViewById(R.id.tarjetaProgresoSync)
+        txtProgresoDetalle = findViewById(R.id.txtProgresoDetalle)
+        txtProgresoArchivo = findViewById(R.id.txtProgresoArchivo)
+        txtProgresoPorcentaje = findViewById(R.id.txtProgresoPorcentaje)
+        btnCancelarSync = findViewById(R.id.btnCancelarSync)
+        barraProgresoSync = findViewById(R.id.barraProgresoSync)
+
+        edtPatronesExcluidos = findViewById(R.id.edtPatronesExcluidos)
+        edtDirectoriosExcluidos = findViewById(R.id.edtDirectoriosExcluidos)
+        btnGuardarExclusiones = findViewById(R.id.btnGuardarExclusiones)
         swProgramacionActiva = findViewById(R.id.swProgramacionActiva)
         txtResumenHorario = findViewById(R.id.txtResumenHorario)
         rgModoHorario = findViewById(R.id.rgModoHorario)
@@ -345,27 +397,35 @@ class ActividadPrincipal : Activity() {
         swIniciarSistema = findViewById(R.id.swIniciarSistema)
         btnGuardarHorario = findViewById(R.id.btnGuardarHorario)
 
+        tarjetaPermisoAlmacenamientoServidor = findViewById(R.id.tarjetaPermisoAlmacenamientoServidor)
+        btnConcederPermisoAlmacenamientoServidor = findViewById(R.id.btnConcederPermisoAlmacenamientoServidor)
         txtInfoDispositivoLocal = findViewById(R.id.txtInfoDispositivoLocal)
         edtNombreDispositivo = findViewById(R.id.edtNombreDispositivo)
         btnGuardarNombreDispositivo = findViewById(R.id.btnGuardarNombreDispositivo)
         swReceptorWifi = findViewById(R.id.swReceptorWifi)
         txtEstadoBateriaRed = findViewById(R.id.txtEstadoBateriaRed)
         btnValidarBateriaRed = findViewById(R.id.btnValidarBateriaRed)
+        seccionControlesServidor = findViewById(R.id.seccionControlesServidor)
         txtCarpetaRecepcion = findViewById(R.id.txtCarpetaRecepcion)
         btnElegirCarpetaRecepcion = findViewById(R.id.btnElegirCarpetaRecepcion)
         cajaCodigoVinculacion = findViewById(R.id.cajaCodigoVinculacion)
         txtCodigoVinculacion = findViewById(R.id.txtCodigoVinculacion)
         txtExpiraCodigo = findViewById(R.id.txtExpiraCodigo)
         btnGenerarCodigo = findViewById(R.id.btnGenerarCodigo)
+        tarjetaDescubiertosCliente = findViewById(R.id.tarjetaDescubiertosCliente)
         txtContadorDescubiertos = findViewById(R.id.txtContadorDescubiertos)
         btnBuscarDispositivos = findViewById(R.id.btnBuscarDispositivos)
         btnVincularManualIp = findViewById(R.id.btnVincularManualIp)
         txtSinDescubiertos = findViewById(R.id.txtSinDescubiertos)
         contenedorDescubiertos = findViewById(R.id.contenedorDescubiertos)
+        txtTituloConfianza = findViewById(R.id.txtTituloConfianza)
         txtContadorConfianza = findViewById(R.id.txtContadorConfianza)
         txtSinConfianza = findViewById(R.id.txtSinConfianza)
         contenedorConfianza = findViewById(R.id.contenedorConfianza)
+        txtAyudaVinculacion = findViewById(R.id.txtAyudaVinculacion)
 
+        txtRolActualDispositivo = findViewById(R.id.txtRolActualDispositivo)
+        btnCambiarRolDispositivo = findViewById(R.id.btnCambiarRolDispositivo)
         txtEstadoPin = findViewById(R.id.txtEstadoPin)
         btnConfigurarPin = findViewById(R.id.btnConfigurarPin)
         btnEliminarPin = findViewById(R.id.btnEliminarPin)
@@ -450,14 +510,31 @@ class ActividadPrincipal : Activity() {
     private fun configurarEventos() {
         tabCarpetas.setOnClickListener { mostrarPestana(TAB_CARPETAS) }
         tabHorario.setOnClickListener { mostrarPestana(TAB_HORARIO) }
+        tabClientesServidor.setOnClickListener { mostrarPestana(TAB_RED) }
         tabRed.setOnClickListener { mostrarPestana(TAB_RED) }
         tabSeguridad.setOnClickListener { mostrarPestana(TAB_SEGURIDAD) }
         btnFabAccionRapida.setOnClickListener {
-            if (pestanaActual == TAB_RED) {
+            if (prefs.rolLocal == RolLocal.SERVIDOR) {
+                mostrarPestana(TAB_RED)
                 btnGenerarCodigo.performClick()
             } else {
                 abrirSelectorCarpeta(REQ_SELECCIONAR_CARPETA, escritura = false)
             }
+        }
+        btnConcederPermisoAlmacenamientoServidor.setOnClickListener {
+            GestorPermisosAlmacenamiento.solicitarPermisoCompleto(this)
+        }
+        btnCambiarRolDispositivo.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Cambiar rol del dispositivo")
+                .setMessage("¿Quieres elegir otro rol (Cliente o Servidor) para este teléfono? Tus carpetas y dispositivos guardados no se borrarán.")
+                .setPositiveButton("Cambiar rol") { _, _ ->
+                    GestorVinculacion.cancelarCodigoTemporal()
+                    prefs.rolLocal = RolLocal.NO_DEFINIDO
+                    lanzarSeleccionRol()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
         }
 
         btnBloquearAhora.setOnClickListener {
@@ -486,17 +563,21 @@ class ActividadPrincipal : Activity() {
             }
         }
 
-        // --- Horario y detección en caliente ---
-        swMonitorCaliente.setOnCheckedChangeListener { _, activo ->
-            if (actualizandoControles) return@setOnCheckedChangeListener
-            if (activo) {
-                activarMonitorCaliente()
-            } else {
-                prefs.monitorCalienteActivo = false
-                ServicioMonitor.sincronizarEstadoServicio(this)
-                db.registrarEvento("MONITOR", "Detección en caliente desactivada.")
-                refrescarHorario()
-            }
+        btnCancelarSync.setOnClickListener {
+            MotorSincronizacion.solicitarCancelacion(applicationContext)
+            actualizarBarraProgresoSync()
+        }
+
+        // --- Exclusiones y horario ---
+        btnGuardarExclusiones.setOnClickListener {
+            prefs.patronesExcluidos = edtPatronesExcluidos.text.toString()
+            prefs.directoriosExcluidos = edtDirectoriosExcluidos.text.toString()
+            db.registrarEvento(
+                "FILTRO",
+                "Exclusiones guardadas (patrones: '${prefs.patronesExcluidos.ifEmpty { "ninguno" }}', dirs: '${prefs.directoriosExcluidos.ifEmpty { "ninguno" }}')."
+            )
+            refrescarSeguridad()
+            mostrarAviso("Exclusiones de sincronización guardadas.")
         }
 
         rgModoHorario.setOnCheckedChangeListener { _, checkedId ->
@@ -554,13 +635,11 @@ class ActividadPrincipal : Activity() {
             prefs.receptorWifiActivo = activo
             if (activo) {
                 val puerto = ServidorSyncLan.iniciar(this)
-                ServicioMonitor.sincronizarEstadoServicio(this)
-                db.registrarEvento("RED", "Receptor Wi-Fi iniciado en segundo plano (puerto $puerto).")
+                db.registrarEvento("RED", "Receptor Wi-Fi iniciado (puerto $puerto).")
                 verificarBateriaSinRestriccionesConAviso()
             } else {
                 GestorVinculacion.cancelarCodigoTemporal()
                 ServidorSyncLan.detener(this)
-                ServicioMonitor.sincronizarEstadoServicio(this)
                 db.registrarEvento("RED", "Receptor Wi-Fi detenido.")
             }
             refrescarRed()
@@ -670,21 +749,65 @@ class ActividadPrincipal : Activity() {
         }
     }
 
-    private fun mostrarPestana(tab: Int) {
-        pestanaActual = tab
-        panelCarpetas.visibility = if (tab == TAB_CARPETAS) View.VISIBLE else View.GONE
-        panelHorario.visibility = if (tab == TAB_HORARIO) View.VISIBLE else View.GONE
-        panelRed.visibility = if (tab == TAB_RED) View.VISIBLE else View.GONE
-        panelSeguridad.visibility = if (tab == TAB_SEGURIDAD) View.VISIBLE else View.GONE
+    private fun aplicarInterfazSegunRol() {
+        val esServidor = prefs.rolLocal == RolLocal.SERVIDOR
 
-        val tabs = listOf(
-            TAB_CARPETAS to tabCarpetas,
-            TAB_HORARIO to tabHorario,
-            TAB_RED to tabRed,
-            TAB_SEGURIDAD to tabSeguridad
-        )
+        txtSubtituloCabecera.text = if (esServidor) {
+            "Modo Servidor · Recepción y control remoto Wi-Fi"
+        } else {
+            "Modo Cliente · Sincronización cifrada Wi-Fi"
+        }
+
+        // Barra de navegación inferior: simétrica en ambos modos
+        tabCarpetas.visibility = if (esServidor) View.GONE else View.VISIBLE
+        tabHorario.visibility = if (esServidor) View.GONE else View.VISIBLE
+        tabClientesServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
+        tabRed.visibility = if (esServidor) View.GONE else View.VISIBLE
+        tabSeguridad.visibility = View.VISIBLE
+
+        // Panel Red Wi-Fi: controles exclusivos del rol elegido
+        seccionControlesServidor.visibility = if (esServidor) View.VISIBLE else View.GONE
+        tarjetaDescubiertosCliente.visibility = if (esServidor) View.GONE else View.VISIBLE
+        txtTituloConfianza.text = if (esServidor) "Clientes vinculados" else "Servidores vinculados"
+        txtAyudaVinculacion.setText(if (esServidor) R.string.ayuda_rol_servidor else R.string.ayuda_rol_cliente)
+
+        // Panel Seguridad / Oculto
+        txtRolActualDispositivo.text = if (esServidor) {
+            "Modo Servidor (recibe archivos y explora clientes)"
+        } else {
+            "Modo Cliente (selecciona carpetas y envía al servidor)"
+        }
+    }
+
+    private fun mostrarPestana(tab: Int) {
+        val esServidor = prefs.rolLocal == RolLocal.SERVIDOR
+        val tabEfectiva = if (esServidor && (tab == TAB_CARPETAS || tab == TAB_HORARIO)) {
+            TAB_RED
+        } else {
+            tab
+        }
+        pestanaActual = tabEfectiva
+
+        panelCarpetas.visibility = if (!esServidor && tabEfectiva == TAB_CARPETAS) View.VISIBLE else View.GONE
+        panelHorario.visibility = if (!esServidor && tabEfectiva == TAB_HORARIO) View.VISIBLE else View.GONE
+        panelRed.visibility = if (tabEfectiva == TAB_RED) View.VISIBLE else View.GONE
+        panelSeguridad.visibility = if (tabEfectiva == TAB_SEGURIDAD) View.VISIBLE else View.GONE
+
+        val tabs = if (esServidor) {
+            listOf(
+                TAB_RED to tabClientesServidor,
+                TAB_SEGURIDAD to tabSeguridad
+            )
+        } else {
+            listOf(
+                TAB_CARPETAS to tabCarpetas,
+                TAB_HORARIO to tabHorario,
+                TAB_RED to tabRed,
+                TAB_SEGURIDAD to tabSeguridad
+            )
+        }
         for ((indice, vista) in tabs) {
-            if (indice == tab) {
+            if (indice == tabEfectiva) {
                 vista.setBackgroundResource(R.drawable.fondo_tab_activa)
                 vista.setTextColor(getColor(R.color.blanco))
             } else {
@@ -747,7 +870,6 @@ class ActividadPrincipal : Activity() {
         val txtDestino = vista.findViewById<TextView>(R.id.txtDestinoCarpeta)
         val txtEstado = vista.findViewById<TextView>(R.id.txtEstadoCarpeta)
         val swActiva = vista.findViewById<Switch>(R.id.swCarpetaActiva)
-        val chkCaliente = vista.findViewById<CheckBox>(R.id.chkCarpetaCaliente)
         val chkSub = vista.findViewById<CheckBox>(R.id.chkCarpetaSubcarpetas)
         val btnSync = vista.findViewById<Button>(R.id.btnSyncCarpeta)
         val btnEditar = vista.findViewById<Button>(R.id.btnEditarCarpeta)
@@ -763,25 +885,20 @@ class ActividadPrincipal : Activity() {
         txtEstado.text = "${carpeta.estadoUltimo}$fechaTxt"
 
         swActiva.isChecked = carpeta.activa
-        chkCaliente.isChecked = carpeta.modoCaliente
         chkSub.isChecked = carpeta.incluirSubcarpetas
 
         val guardarCambios = {
             db.actualizarOpcionesCarpeta(
                 id = carpeta.id,
                 activa = swActiva.isChecked,
-                modoCaliente = chkCaliente.isChecked,
+                modoCaliente = false,
                 incluirSubcarpetas = chkSub.isChecked,
                 carpetaRemota = carpeta.carpetaRemota
             )
-            if (prefs.monitorCalienteActivo) {
-                ServicioMonitor.iniciarORecargar(this)
-            }
             WidgetAcceso.actualizarTodos(this)
         }
 
         swActiva.setOnCheckedChangeListener { _, _ -> guardarCambios() }
-        chkCaliente.setOnCheckedChangeListener { _, _ -> guardarCambios() }
         chkSub.setOnCheckedChangeListener { _, _ -> guardarCambios() }
 
         btnSync.setOnClickListener {
@@ -803,7 +920,7 @@ class ActividadPrincipal : Activity() {
                     db.actualizarOpcionesCarpeta(
                         id = carpeta.id,
                         activa = swActiva.isChecked,
-                        modoCaliente = chkCaliente.isChecked,
+                        modoCaliente = false,
                         incluirSubcarpetas = chkSub.isChecked,
                         carpetaRemota = nuevoNombre
                     )
@@ -819,9 +936,6 @@ class ActividadPrincipal : Activity() {
                 .setMessage("¿Dejar de sincronizar «${carpeta.nombreMostrar}»? No borra archivos locales ni recibidos.")
                 .setPositiveButton("Quitar") { _, _ ->
                     db.eliminarCarpeta(carpeta.id)
-                    if (prefs.monitorCalienteActivo) {
-                        ServicioMonitor.iniciarORecargar(this)
-                    }
                     refrescarTodo()
                 }
                 .setNegativeButton("Cancelar", null)
@@ -832,12 +946,11 @@ class ActividadPrincipal : Activity() {
     private fun refrescarHorario() {
         actualizandoControles = true
         try {
-            swMonitorCaliente.isChecked = prefs.monitorCalienteActivo
-            val nCalientes = db.listarCarpetasCalientes().size
-            txtEstadoMonitor.text = if (prefs.monitorCalienteActivo) {
-                "Activo · vigilando $nCalientes carpeta(s)"
-            } else {
-                "Inactivo ($nCalientes carpeta(s) listas para modo caliente)"
+            if (!edtPatronesExcluidos.hasFocus()) {
+                edtPatronesExcluidos.setText(prefs.patronesExcluidos)
+            }
+            if (!edtDirectoriosExcluidos.hasFocus()) {
+                edtDirectoriosExcluidos.setText(prefs.directoriosExcluidos)
             }
 
             swProgramacionActiva.isChecked = prefs.programacionActiva
@@ -868,6 +981,10 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun refrescarRed() {
+        val esServidor = prefs.rolLocal == RolLocal.SERVIDOR
+        val tienePermiso = GestorPermisosAlmacenamiento.tienePermisoCompleto(this)
+        tarjetaPermisoAlmacenamientoServidor.visibility = if (esServidor && !tienePermiso) View.VISIBLE else View.GONE
+
         actualizandoControles = true
         try {
             val ip = ProtocoloLan.obtenerIpLocalWifi()
@@ -906,12 +1023,15 @@ class ActividadPrincipal : Activity() {
 
         actualizarVistaCodigoVinculacion()
 
-        val confiables = db.listarDispositivosConfianza()
-        val idsConfiables = confiables.map { it.idDispositivo }.toSet()
+        val todosConfiables = db.listarDispositivosConfianza()
+        val idsConfiables = todosConfiables.map { it.idDispositivo }.toSet()
 
-        // Lista de dispositivos descubiertos (excluyendo los ya vinculados)
-        val descubiertos = GestorVinculacion.listarDescubiertos()
-            .filter { it.idDispositivo !in idsConfiables }
+        // Lista de dispositivos descubiertos (solo en Modo Cliente)
+        val descubiertos = if (esServidor) {
+            emptyList()
+        } else {
+            GestorVinculacion.listarDescubiertos().filter { it.idDispositivo !in idsConfiables }
+        }
 
         txtContadorDescubiertos.text = descubiertos.size.toString()
         txtSinDescubiertos.visibility = if (descubiertos.isEmpty()) View.VISIBLE else View.GONE
@@ -924,8 +1044,16 @@ class ActividadPrincipal : Activity() {
             contenedorDescubiertos.addView(item)
         }
 
-        // Lista de dispositivos de confianza
+        // Lista de dispositivos vinculados coherentes con el rol activo
+        val confiables = todosConfiables.filter {
+            if (esServidor) it.rolRemoto == RolRemoto.CLIENTE else it.rolRemoto == RolRemoto.SERVIDOR
+        }
         txtContadorConfianza.text = confiables.size.toString()
+        txtSinConfianza.text = if (esServidor) {
+            "Todavía no hay Clientes vinculados. Genera un código de 6 dígitos e introdúcelo en el teléfono Cliente."
+        } else {
+            "Todavía no hay ningún Servidor vinculado. Pulsa «Buscar en Wi-Fi» o «Por IP manual» e introduce el código del Servidor."
+        }
         txtSinConfianza.visibility = if (confiables.isEmpty()) View.VISIBLE else View.GONE
         contenedorConfianza.removeAllViews()
         for (peer in confiables) {
@@ -936,6 +1064,10 @@ class ActividadPrincipal : Activity() {
     }
 
     private fun actualizarVistaCodigoVinculacion() {
+        if (prefs.rolLocal != RolLocal.SERVIDOR) {
+            cajaCodigoVinculacion.visibility = View.GONE
+            return
+        }
         val vigente = GestorVinculacion.obtenerCodigoVigente()
         if (vigente == null) {
             cajaCodigoVinculacion.visibility = View.GONE
@@ -1130,7 +1262,7 @@ class ActividadPrincipal : Activity() {
             actualizandoControles = false
         }
 
-        val eventos = db.listarEventos(30)
+        val eventos = db.listarEventos(100)
         if (eventos.isEmpty()) {
             txtHistorialEventos.text = "Sin eventos registrados todavía."
         } else {
@@ -1185,15 +1317,12 @@ class ActividadPrincipal : Activity() {
                         nombreMostrar = nombre,
                         carpetaRemota = remota,
                         incluirSubcarpetas = true,
-                        modoCaliente = true,
+                        modoCaliente = false,
                         activa = true,
                         direccionSync = DireccionSync.CLIENTE_A_SERVIDOR
                     )
                 )
                 db.registrarEvento("CARPETA", "Carpeta añadida: $nombre → /$remota")
-                if (prefs.monitorCalienteActivo) {
-                    ServicioMonitor.iniciarORecargar(this)
-                }
                 WidgetAcceso.actualizarTodos(this)
                 refrescarCarpetas()
                 mostrarAviso("Carpeta añadida: $nombre")
@@ -1219,17 +1348,7 @@ class ActividadPrincipal : Activity() {
         }
     }
 
-    // --- Permiso notificaciones y servicio caliente ---
-
-    private fun activarMonitorCaliente() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICACIONES)
-            return
-        }
-        iniciarServicioMonitorConfirmado()
-    }
+    // --- Permisos y progreso de sincronización ---
 
     override fun onRequestPermissionsResult(
         requestCode: Int,
@@ -1237,20 +1356,10 @@ class ActividadPrincipal : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_NOTIFICACIONES) {
-            iniciarServicioMonitorConfirmado()
-        } else if (requestCode == GestorPermisosAlmacenamiento.REQ_PERMISOS_ALMACENAMIENTO) {
+        if (requestCode == GestorPermisosAlmacenamiento.REQ_PERMISOS_ALMACENAMIENTO) {
             refrescarCarpetas()
+            refrescarRed()
         }
-    }
-
-    private fun iniciarServicioMonitorConfirmado() {
-        prefs.monitorCalienteActivo = true
-        ServicioMonitor.sincronizarEstadoServicio(this)
-        db.registrarEvento("MONITOR", "Detección en caliente activada.")
-        refrescarHorario()
-        mostrarAviso("Detección en caliente activada.")
-        verificarBateriaSinRestriccionesConAviso()
     }
 
     private fun verificarBateriaSinRestriccionesConAviso() {
@@ -1258,13 +1367,42 @@ class ActividadPrincipal : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Batería sin restricciones recomendada")
             .setMessage(
-                "Para que SyncHide mantenga el streaming de fotos/vídeos y la sincronización en segundo plano sin que Android la detenga al apagar la pantalla, concede «Batería sin restricciones»."
+                "Para evitar que Android corte las transferencias o el streaming al apagar la pantalla, concede «Batería sin restricciones» para SyncHide."
             )
             .setPositiveButton("Configurar ahora") { _, _ ->
                 GestorPermisosAlmacenamiento.solicitarBateriaSinRestricciones(this)
             }
             .setNegativeButton("Más tarde", null)
             .show()
+    }
+
+    private fun actualizarBarraProgresoSync() {
+        val p = MotorSincronizacion.progresoActual
+        if (!p.enCurso) {
+            tarjetaProgresoSync.visibility = View.GONE
+            progresoSync.visibility = View.GONE
+            btnSincronizarTodo.isEnabled = true
+            return
+        }
+
+        tarjetaProgresoSync.visibility = View.VISIBLE
+        progresoSync.visibility = View.GONE
+        btnSincronizarTodo.isEnabled = false
+
+        barraProgresoSync.isIndeterminate = p.indeterminado
+        if (!p.indeterminado) {
+            barraProgresoSync.progress = p.porcentaje
+        }
+        txtProgresoPorcentaje.text = if (p.indeterminado) "…" else "${p.porcentaje}%"
+        txtProgresoDetalle.text = if (p.totalArchivos > 0 && !p.cancelando) {
+            "${p.detalle} (${p.procesados}/${p.totalArchivos})"
+        } else {
+            p.detalle.ifEmpty { "Sincronizando…" }
+        }
+        txtProgresoArchivo.visibility = if (p.archivoActual.isNotBlank()) View.VISIBLE else View.GONE
+        txtProgresoArchivo.text = p.archivoActual
+        btnCancelarSync.isEnabled = !p.cancelando
+        btnCancelarSync.text = if (p.cancelando) "Cancelando…" else "Cancelar"
     }
 
     // --- Sincronización en hilo de fondo ---
@@ -1274,13 +1412,19 @@ class ActividadPrincipal : Activity() {
             mostrarAviso("Ya hay una sincronización en curso.")
             return
         }
-        progresoSync.visibility = View.VISIBLE
+        tarjetaProgresoSync.visibility = View.VISIBLE
+        barraProgresoSync.isIndeterminate = true
+        txtProgresoPorcentaje.text = "…"
+        txtProgresoDetalle.text = "Preparando sincronización…"
+        txtProgresoArchivo.visibility = View.GONE
+        btnCancelarSync.isEnabled = true
+        btnCancelarSync.text = "Cancelar"
         btnSincronizarTodo.isEnabled = false
+
         ejecutor.execute {
             val res = tarea()
             runOnUiThread {
-                progresoSync.visibility = View.GONE
-                btnSincronizarTodo.isEnabled = true
+                actualizarBarraProgresoSync()
                 refrescarTodo()
                 mostrarAviso(res.mensaje.ifEmpty { "Sincronización finalizada." })
             }

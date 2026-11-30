@@ -16,11 +16,11 @@ import com.ea.synchide.datos.DireccionSync
 import com.ea.synchide.datos.DispositivoConfianza
 import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.datos.RegistroArchivo
+import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.RolRemoto
 import com.ea.synchide.seguridad.GestorPermisosAlmacenamiento
 import com.ea.synchide.sincronizacion.ExploradorSaf
 import com.ea.synchide.sincronizacion.MotorSincronizacion
-import com.ea.synchide.sincronizacion.ServicioMonitor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -230,6 +230,10 @@ object ServidorSyncLan {
         ipRemota: String,
         salida: DataOutputStream
     ) {
+        if (PreferenciasSeguras(context).rolLocal == RolLocal.CLIENTE) {
+            responderError(salida, "Este dispositivo está en modo Cliente. Genera el código en el dispositivo Servidor.")
+            return
+        }
         val vigente = GestorVinculacion.obtenerCodigoVigente()
         if (vigente == null) {
             responderError(salida, "No hay ningún código de vinculación activo en este dispositivo.")
@@ -620,15 +624,12 @@ object ServidorSyncLan {
                 nombreMostrar = rutaRelativa,
                 carpetaRemota = nombreRemoto,
                 incluirSubcarpetas = true,
-                modoCaliente = true,
+                modoCaliente = false,
                 activa = true,
                 direccionSync = direccion
             )
         )
         db.registrarEvento("SERVIDOR", "El servidor añadió la carpeta '$rutaRelativa' (${direccion.etiqueta}).")
-        if (PreferenciasSeguras(context).monitorCalienteActivo) {
-            ServicioMonitor.iniciarORecargar(context)
-        }
         MotorSincronizacion.notificarCambiosUi(context)
 
         ProtocoloLan.escribirJson(
@@ -664,9 +665,6 @@ object ServidorSyncLan {
         if (objetivo != null) {
             db.eliminarCarpeta(objetivo.id)
             db.registrarEvento("SERVIDOR", "El servidor quitó la carpeta '${objetivo.nombreMostrar}' de la sincronización.")
-            if (PreferenciasSeguras(context).monitorCalienteActivo) {
-                ServicioMonitor.iniciarORecargar(context)
-            }
             MotorSincronizacion.notificarCambiosUi(context)
         }
 
@@ -694,9 +692,6 @@ object ServidorSyncLan {
         val nuevaDir = DireccionSync.desdeCodigo(direccionCodigo)
         db.actualizarDireccionSyncCarpeta(carpeta.id, nuevaDir)
         db.registrarEvento("SERVIDOR", "Dirección de '${carpeta.nombreMostrar}' cambiada a: ${nuevaDir.etiqueta}.")
-        if (PreferenciasSeguras(context).monitorCalienteActivo) {
-            ServicioMonitor.iniciarORecargar(context)
-        }
         MotorSincronizacion.notificarCambiosUi(context)
 
         ProtocoloLan.escribirJson(salida, JSONObject().put("estado", "OK"))
@@ -738,16 +733,11 @@ object ServidorSyncLan {
         if (eraDir) {
             val objetivoLower = rutaRelativa.lowercase()
             val prefijo = "$objetivoLower/"
-            var huboCambiosCarpetas = false
             for (c in db.listarCarpetas()) {
                 val r = ExploradorSaf.extraerRutaRelativaSiExiste(c.uriArbol)?.lowercase() ?: continue
                 if (r == objetivoLower || r.startsWith(prefijo)) {
                     db.eliminarCarpeta(c.id)
-                    huboCambiosCarpetas = true
                 }
-            }
-            if (huboCambiosCarpetas && PreferenciasSeguras(context).monitorCalienteActivo) {
-                ServicioMonitor.iniciarORecargar(context)
             }
         }
 
@@ -832,7 +822,6 @@ object ServidorSyncLan {
         if (esDir) {
             val origenLower = rutaRelativa.lowercase()
             val prefijo = "$origenLower/"
-            var huboCambiosCarpetas = false
             for (c in db.listarCarpetas()) {
                 val rActual = ExploradorSaf.extraerRutaRelativaSiExiste(c.uriArbol) ?: continue
                 val rLower = rActual.lowercase()
@@ -850,11 +839,7 @@ object ServidorSyncLan {
                             nombreMostrar = rutaActualizada
                         )
                     )
-                    huboCambiosCarpetas = true
                 }
-            }
-            if (huboCambiosCarpetas && PreferenciasSeguras(context).monitorCalienteActivo) {
-                ServicioMonitor.iniciarORecargar(context)
             }
         }
 

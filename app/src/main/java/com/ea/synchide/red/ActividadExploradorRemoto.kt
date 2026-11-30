@@ -543,7 +543,7 @@ class ActividadExploradorRemoto : Activity() {
 
     private fun mostrarOpcionesCarpetaCliente(carpeta: CarpetaRemotaCliente) {
         val opciones = arrayOf(
-            "Cambiar a: Cliente → Servidor (caliente)",
+            "Cambiar a: Cliente → Servidor",
             "Cambiar a: Servidor → Cliente",
             "Cambiar a: Bidireccional",
             "Eliminar de sincronización"

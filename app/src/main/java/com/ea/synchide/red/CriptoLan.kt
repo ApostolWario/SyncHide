@@ -3,6 +3,7 @@ package com.ea.synchide.red
 import android.util.Base64
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -14,6 +15,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+
+class TransferenciaCanceladaException : IOException("Sincronización cancelada por el usuario.")
 
 /**
  * Primitivas criptográficas para la vinculación por código de 6 dígitos,
@@ -112,8 +115,11 @@ object CriptoLan {
     fun enviarFlujoCifrado(
         salida: DataOutputStream,
         entradaArchivo: InputStream,
-        claveBytes: ByteArray
+        claveBytes: ByteArray,
+        estaCancelado: () -> Boolean = { false },
+        alAvanzarBytes: ((Long) -> Unit)? = null
     ): Long {
+        if (estaCancelado()) throw TransferenciaCanceladaException()
         val ivBase = generarBytesAleatorios(12)
         salida.write(ivBase)
 
@@ -123,6 +129,7 @@ object CriptoLan {
         var totalBytesPlanos = 0L
 
         while (true) {
+            if (estaCancelado()) throw TransferenciaCanceladaException()
             val leidos = entradaArchivo.read(buffer)
             if (leidos == -1) break
             if (leidos == 0) continue
@@ -137,8 +144,10 @@ object CriptoLan {
             salida.write(cifrado)
             totalBytesPlanos += leidos
             indiceBloque++
+            alAvanzarBytes?.invoke(totalBytesPlanos)
         }
 
+        if (estaCancelado()) throw TransferenciaCanceladaException()
         // Marca de fin de flujo
         salida.writeInt(0)
         salida.flush()
