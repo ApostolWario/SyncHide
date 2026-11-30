@@ -114,6 +114,19 @@
                 android:resource="@xml/widget_acceso_info" />
         </receiver>
 
+        <!-- Widget Stealth 1x1 totalmente traslúcido (exclusivo Modo Cliente) -->
+        <receiver
+            android:name=".widget.WidgetStealth"
+            android:exported="true"
+            android:label="@string/widget_stealth_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_stealth_info" />
+        </receiver>
+
     </application>
 
 </manifest>

@@ -44,6 +44,20 @@ class WidgetAcceso : AppWidgetProvider() {
             for (id in ids) {
                 actualizarInstancia(context, manager, id)
             }
+            WidgetStealth.actualizarInstancias(context)
+        }
+
+        internal fun construirPendingIntentDesbloqueo(context: Context, requestCode: Int): PendingIntent {
+            val intentDesbloqueo = Intent(context, ActividadDesbloqueo::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(ActividadDesbloqueo.EXTRA_FORZAR_PIN, true)
+            }
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intentDesbloqueo,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
 
         private fun actualizarInstancia(
@@ -58,6 +72,7 @@ class WidgetAcceso : AppWidgetProvider() {
                 EstiloWidget.DISCRETO_NOTAS -> R.layout.widget_discreto_notas
                 EstiloWidget.MINIMALISTA -> R.layout.widget_minimalista
                 EstiloWidget.ESTADO_SYNC -> R.layout.widget_estado_sync
+                EstiloWidget.STEALTH -> R.layout.widget_stealth
             }
             val vistas = RemoteViews(context.packageName, layoutId)
 
@@ -88,18 +103,12 @@ class WidgetAcceso : AppWidgetProvider() {
                     vistas.setTextViewText(R.id.widgetTitulo, "Respaldo")
                     vistas.setTextViewText(R.id.widgetSubtitulo, subtitulo)
                 }
+                EstiloWidget.STEALTH -> {
+                    // Modo Stealth: superficie 1×1 totalmente traslúcida sin textos ni iconos.
+                }
             }
 
-            val intentDesbloqueo = Intent(context, ActividadDesbloqueo::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(ActividadDesbloqueo.EXTRA_FORZAR_PIN, true)
-            }
-            val pi = PendingIntent.getActivity(
-                context,
-                appWidgetId + 500,
-                intentDesbloqueo,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pi = construirPendingIntentDesbloqueo(context, appWidgetId + 500)
             vistas.setOnClickPendingIntent(R.id.widgetContenedor, pi)
             manager.updateAppWidget(appWidgetId, vistas)
         }

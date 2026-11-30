@@ -154,7 +154,8 @@ data class RegistroEvento(
 enum class EstiloWidget(val codigo: String, val etiqueta: String) {
     DISCRETO_NOTAS("notas", "Discreto (Notas rápidas)"),
     MINIMALISTA("minimal", "Minimalista (Utilidad)"),
-    ESTADO_SYNC("estado", "Estado de respaldo");
+    ESTADO_SYNC("estado", "Estado de respaldo"),
+    STEALTH("stealth", "Stealth (1×1 traslúcido)");
 
     companion object {
         fun desdeCodigo(codigo: String?): EstiloWidget {

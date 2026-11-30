@@ -20,6 +20,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -63,6 +64,7 @@ import com.ea.synchide.sincronizacion.ExploradorSaf
 import com.ea.synchide.sincronizacion.MotorSincronizacion
 import com.ea.synchide.sincronizacion.ProgramadorSync
 import com.ea.synchide.widget.WidgetAcceso
+import com.ea.synchide.widget.WidgetStealth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -793,16 +795,35 @@ class ActividadPrincipal : Activity() {
             mostrarDialogoEliminarPin()
         }
 
+        spEstiloWidget.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val estilo = EstiloWidget.entries[position.coerceIn(0, EstiloWidget.entries.lastIndex)]
+                actualizarControlesEstiloWidget(estilo)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
         btnFijarWidget.setOnClickListener {
-            val solicitado = GestorVisibilidad.solicitarFijarWidget(this)
+            val pos = spEstiloWidget.selectedItemPosition.coerceIn(0, EstiloWidget.entries.lastIndex)
+            val estiloSeleccionado = EstiloWidget.entries[pos]
+            prefs.estiloWidget = estiloSeleccionado
+            val solicitado = GestorVisibilidad.solicitarFijarWidget(this, estiloSeleccionado)
             if (solicitado) {
-                mostrarAviso("Confirma en el aviso del sistema para fijar el widget en inicio.")
+                if (estiloSeleccionado == EstiloWidget.STEALTH) {
+                    mostrarAviso("Confirma para fijar el widget Stealth (1×1 traslúcido) y memoriza su ubicación en inicio.")
+                } else {
+                    mostrarAviso("Confirma en el aviso del sistema para fijar el widget en inicio.")
+                }
             } else {
+                val mensajeManual = if (estiloSeleccionado == EstiloWidget.STEALTH) {
+                    "Mantén pulsado un espacio vacío de tu pantalla de inicio → Widgets → busca «Stealth» (1×1 traslúcido) y colócalo. Recuerda bien la celda donde lo sitúas: al tocarla te pedirá tu PIN."
+                } else {
+                    "Mantén pulsado un espacio vacío de tu pantalla de inicio → Widgets → busca «Notas rápidas» (SyncHide) y colócalo. Al tocarlo te pedirá tu PIN."
+                }
                 AlertDialog.Builder(this)
                     .setTitle("Añadir widget manualmente")
-                    .setMessage(
-                        "Mantén pulsado un espacio vacío de tu pantalla de inicio → Widgets → busca «Notas rápidas» (SyncHide) y colócalo. Al tocarlo te pedirá tu PIN."
-                    )
+                    .setMessage(mensajeManual)
                     .setPositiveButton("Entendido", null)
                     .show()
             }
@@ -810,10 +831,19 @@ class ActividadPrincipal : Activity() {
 
         btnGuardarWidget.setOnClickListener {
             val pos = spEstiloWidget.selectedItemPosition.coerceIn(0, EstiloWidget.entries.lastIndex)
-            prefs.estiloWidget = EstiloWidget.entries[pos]
-            prefs.tituloDiscretoWidget = edtTituloWidget.text.toString().trim().ifEmpty { "Notas rápidas" }
+            val estilo = EstiloWidget.entries[pos]
+            prefs.estiloWidget = estilo
+            if (estilo != EstiloWidget.STEALTH) {
+                prefs.tituloDiscretoWidget = edtTituloWidget.text.toString().trim().ifEmpty { "Notas rápidas" }
+            }
+            actualizarControlesEstiloWidget(estilo)
             WidgetAcceso.actualizarTodos(this)
-            mostrarAviso("Widget actualizado.")
+            WidgetStealth.actualizarInstancias(this)
+            if (estilo == EstiloWidget.STEALTH) {
+                mostrarAviso("Modo Stealth (1×1 traslúcido) activado. Recuerda su posición en inicio antes de ocultar el icono.")
+            } else {
+                mostrarAviso("Widget actualizado.")
+            }
         }
 
         swOcultarIcono.setOnCheckedChangeListener { _, ocultar ->
@@ -1520,6 +1550,7 @@ class ActividadPrincipal : Activity() {
 
             val idxEstilo = EstiloWidget.entries.indexOf(prefs.estiloWidget).coerceAtLeast(0)
             spEstiloWidget.setSelection(idxEstilo)
+            actualizarControlesEstiloWidget(prefs.estiloWidget)
             if (!edtTituloWidget.hasFocus()) {
                 edtTituloWidget.setText(prefs.tituloDiscretoWidget)
             }
@@ -1537,6 +1568,17 @@ class ActividadPrincipal : Activity() {
             txtHistorialEventos.text = eventos.joinToString("\n") { ev ->
                 "[${formatearFecha(ev.timestamp)}] ${ev.tipo}: ${ev.mensaje}"
             }
+        }
+    }
+
+    private fun actualizarControlesEstiloWidget(estilo: EstiloWidget) {
+        val esStealth = estilo == EstiloWidget.STEALTH
+        edtTituloWidget.visibility = if (esStealth) View.GONE else View.VISIBLE
+        edtTituloWidget.isEnabled = !esStealth
+        btnFijarWidget.text = if (esStealth) {
+            "Añadir widget Stealth (1×1 traslúcido)"
+        } else {
+            "Añadir widget a la pantalla de inicio"
         }
     }
 

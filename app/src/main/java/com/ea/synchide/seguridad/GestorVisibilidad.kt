@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.ea.synchide.datos.BaseDatosSync
+import com.ea.synchide.datos.EstiloWidget
+import com.ea.synchide.datos.PreferenciasSeguras
 import com.ea.synchide.widget.WidgetAcceso
+import com.ea.synchide.widget.WidgetStealth
 
 /**
  * Controla la visibilidad del icono de la aplicación en el launcher activando/desactivando
@@ -45,8 +48,9 @@ object GestorVisibilidad {
     fun cantidadWidgetsColocados(context: Context): Int {
         return try {
             val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, WidgetAcceso::class.java))
-            ids.size
+            val idsAcceso = manager.getAppWidgetIds(ComponentName(context, WidgetAcceso::class.java))
+            val idsStealth = manager.getAppWidgetIds(ComponentName(context, WidgetStealth::class.java))
+            idsAcceso.size + idsStealth.size
         } catch (_: Exception) {
             0
         }
@@ -54,14 +58,23 @@ object GestorVisibilidad {
 
     /**
      * Solicita al launcher fijar el widget de acceso (Android 8.0+).
+     * Si el estilo activo es Stealth, fija el proveedor nativo 1×1 traslúcido (WidgetStealth).
      * Devuelve true si el launcher aceptó mostrar el diálogo de fijación.
      */
-    fun solicitarFijarWidget(context: Context): Boolean {
+    fun solicitarFijarWidget(
+        context: Context,
+        estilo: EstiloWidget = PreferenciasSeguras(context).estiloWidget
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         return try {
             val manager = AppWidgetManager.getInstance(context)
             if (!manager.isRequestPinAppWidgetSupported) return false
-            val proveedor = ComponentName(context, WidgetAcceso::class.java)
+            val claseProveedor = if (estilo == EstiloWidget.STEALTH) {
+                WidgetStealth::class.java
+            } else {
+                WidgetAcceso::class.java
+            }
+            val proveedor = ComponentName(context, claseProveedor)
             manager.requestPinAppWidget(proveedor, null, null)
         } catch (_: Exception) {
             false

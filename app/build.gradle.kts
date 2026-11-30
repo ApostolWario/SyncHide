@@ -11,8 +11,8 @@ android {
         applicationId = "com.ea.synchide"
         minSdk = 24
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.0.17-alpha"
+        versionCode = 18
+        versionName = "0.1.0-beta"
     }
 
     buildTypes {
