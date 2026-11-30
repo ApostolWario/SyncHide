@@ -43,8 +43,10 @@ import com.ea.synchide.datos.RolRemoto
 import com.ea.synchide.datos.SesionBloqueo
 import com.ea.synchide.red.ActividadExploradorRemoto
 import com.ea.synchide.red.ClienteSyncLan
+import com.ea.synchide.red.ComprobadorActualizaciones
 import com.ea.synchide.red.DescubridorLan
 import com.ea.synchide.red.GestorVinculacion
+import com.ea.synchide.red.InfoActualizacion
 import com.ea.synchide.red.ProtocoloLan
 import com.ea.synchide.red.ServidorSyncLan
 import com.ea.synchide.seguridad.ActividadDesbloqueo
@@ -176,6 +178,9 @@ class ActividadPrincipal : Activity() {
     // Panel Seguridad
     private lateinit var txtRolActualDispositivo: TextView
     private lateinit var btnCambiarRolDispositivo: Button
+    private lateinit var txtVersionAppActual: TextView
+    private lateinit var txtEstadoActualizacion: TextView
+    private lateinit var btnComprobarActualizaciones: Button
     private lateinit var txtEstadoPin: TextView
     private lateinit var btnConfigurarPin: Button
     private lateinit var btnEliminarPin: Button
@@ -460,6 +465,9 @@ class ActividadPrincipal : Activity() {
 
         txtRolActualDispositivo = findViewById(R.id.txtRolActualDispositivo)
         btnCambiarRolDispositivo = findViewById(R.id.btnCambiarRolDispositivo)
+        txtVersionAppActual = findViewById(R.id.txtVersionAppActual)
+        txtEstadoActualizacion = findViewById(R.id.txtEstadoActualizacion)
+        btnComprobarActualizaciones = findViewById(R.id.btnComprobarActualizaciones)
         txtEstadoPin = findViewById(R.id.txtEstadoPin)
         btnConfigurarPin = findViewById(R.id.btnConfigurarPin)
         btnEliminarPin = findViewById(R.id.btnEliminarPin)
@@ -569,6 +577,10 @@ class ActividadPrincipal : Activity() {
                 }
                 .setNegativeButton("Cancelar", null)
                 .show()
+        }
+
+        btnComprobarActualizaciones.setOnClickListener {
+            comprobarActualizacionesApp()
         }
 
         btnBloquearAhora.setOnClickListener {
@@ -1315,6 +1327,9 @@ class ActividadPrincipal : Activity() {
     private fun refrescarSeguridad() {
         actualizandoControles = true
         try {
+            val versionActual = ComprobadorActualizaciones.obtenerVersionInstalada(this)
+            txtVersionAppActual.text = "Versión instalada: v${versionActual.removePrefix("v").removePrefix("V")}"
+
             val tienePin = prefs.tienePinConfigurado()
             txtEstadoPin.text = if (tienePin) {
                 "PIN activo (almacenado con hash seguro PBKDF2-SHA256)"
@@ -1728,6 +1743,96 @@ class ActividadPrincipal : Activity() {
             confiables.isEmpty() -> "Servidor: sin clientes vinculados"
             clientesActivos.isEmpty() -> "Servidor: ${confiables.size} cliente(s) en pausa"
             else -> "Modo Servidor · ${clientesActivos.size} cliente(s) activo(s) ($enLineaCli en línea)"
+        }
+    }
+
+    private fun comprobarActualizacionesApp() {
+        btnComprobarActualizaciones.isEnabled = false
+        btnComprobarActualizaciones.alpha = 0.6f
+        btnComprobarActualizaciones.text = "Comprobando…"
+        txtEstadoActualizacion.setTextColor(getColor(R.color.tinta_suave))
+        txtEstadoActualizacion.text = "Consultando última versión disponible en GitHub…"
+
+        ejecutorPresencia.execute {
+            val resultado = try {
+                Result.success(ComprobadorActualizaciones.comprobarActualizacion(applicationContext))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                btnComprobarActualizaciones.isEnabled = true
+                btnComprobarActualizaciones.alpha = 1f
+                btnComprobarActualizaciones.text = "Comprobar actualizaciones"
+
+                resultado.fold(
+                    onSuccess = { info ->
+                        txtVersionAppActual.text = "Versión instalada: ${info.versionInstalada}"
+                        if (info.hayActualizacion) {
+                            txtEstadoActualizacion.setTextColor(getColor(R.color.violeta))
+                            txtEstadoActualizacion.text = "Nueva versión disponible: ${info.versionDisponible}"
+                            db.registrarEvento(
+                                "APP",
+                                "Actualización disponible: ${info.versionInstalada} → ${info.versionDisponible}"
+                            )
+                            refrescarSeguridad()
+                            mostrarDialogoActualizacionDisponible(info)
+                        } else {
+                            txtEstadoActualizacion.setTextColor(getColor(R.color.verde_ok))
+                            txtEstadoActualizacion.text = "SyncHide está actualizado (${info.versionInstalada})."
+                            mostrarAviso("SyncHide está en la última versión (${info.versionInstalada}).")
+                        }
+                    },
+                    onFailure = { err ->
+                        val msg = err.message ?: "No se pudieron comprobar las actualizaciones."
+                        txtEstadoActualizacion.setTextColor(getColor(R.color.rojo_alerta))
+                        txtEstadoActualizacion.text = msg
+                        mostrarAviso(msg)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun mostrarDialogoActualizacionDisponible(info: InfoActualizacion) {
+        val resumenNotas = info.notas
+            .replace("\r\n", "\n")
+            .trim()
+            .let { if (it.length > 900) it.take(900) + "…" else it }
+        val cuerpo = buildString {
+            append("Versión instalada: ").append(info.versionInstalada).append('\n')
+            append("Nueva versión: ").append(info.versionDisponible)
+            if (resumenNotas.isNotBlank()) {
+                append("\n\n").append(resumenNotas)
+            }
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Actualización disponible (${info.versionDisponible})")
+            .setMessage(cuerpo)
+            .setNegativeButton("Más tarde", null)
+
+        val destinoDescarga = info.urlApk.ifBlank { info.urlRelease }
+        builder.setPositiveButton(if (info.urlApk.isNotBlank()) "Descargar APK" else "Abrir release") { _, _ ->
+            abrirUrlExterna(destinoDescarga)
+        }
+        if (info.urlApk.isNotBlank() && info.urlRelease.isNotBlank()) {
+            builder.setNeutralButton("Ver en GitHub") { _, _ ->
+                abrirUrlExterna(info.urlRelease)
+            }
+        }
+        builder.show()
+    }
+
+    private fun abrirUrlExterna(url: String) {
+        try {
+            SesionBloqueo.iniciarFlujoExterno()
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            startActivity(intent)
+        } catch (_: Exception) {
+            SesionBloqueo.finalizarFlujoExterno()
+            mostrarAviso("No se encontró un navegador para abrir el enlace.")
         }
     }
 
