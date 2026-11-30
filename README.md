@@ -1,40 +1,48 @@
 # SyncHide
 
-Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre dispositivos **SyncHide**, sin servidores externos ni cuentas en la nube, con ocultación de icono en el launcher y acceso protegido mediante **widget discreto + PIN**.
+Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre dispositivos **SyncHide**, sin servidores externos ni cuentas en la nube, con roles visuales diferenciados (**Cliente** en violeta y **Servidor** en verde esmeralda), caché local de streaming, ocultación de icono en el launcher y acceso protegido mediante **widget discreto + PIN**.
 
 - **Paquete:** `com.ea.synchide`
-- **Versión actual:** `0.0.4-alpha` (`versionCode 4`)
-- **Compatibilidad:** Android 7.0+ (`minSdk 24`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android, sin dependencias externas)
+- **Versión actual:** `0.0.14-alpha` (`versionCode 14`)
+- **Compatibilidad:** Android 7.0+ (`minSdk 24`, `compileSdk 36`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android, sin dependencias externas ni notificaciones fijas en primer plano)
 
 ## Características principales
 
-### 1. Red local Wi-Fi y relación de confianza (Cliente / Servidor)
-- **Descubrimiento automático** de otros dispositivos SyncHide en la misma Wi-Fi combinando **Android NsdManager (mDNS `_synchide._tcp.`)** y **baliza UDP (`45821`)**, además de vinculación por **IP manual**.
-- **Vinculación segura por código temporal de 6 dígitos** (vigente 3 minutos, bloqueo tras 5 intentos fallidos): deriva una clave temporal (`PBKDF2WithHmacSHA256`) e intercambia cifrada con **AES-256-GCM** una clave compartida única de 256 bits almacenada con **Android Keystore**.
-- **Roles automáticos al vincular:**
-  - Quien **genera el código** adopta el rol de **Servidor** y crea automáticamente una carpeta de recepción con el **nombre del dispositivo Cliente**.
-  - Quien **introduce el código** adopta el rol de **Cliente**.
-- Todas las órdenes van autenticadas con **HMAC-SHA256** (con protección anti-replay) y las transferencias de archivos viajan cifradas extremo a extremo con **AES-256-GCM por bloques de 64 KB**.
+### 1. Selección de rol y temas visuales diferenciados
+- **Selección inicial de rol (`ActividadSeleccionRol`)**: al abrir la app por primera vez eliges si el teléfono actuará como **Modo Cliente** o **Modo Servidor** (cambiable en cualquier momento desde la pestaña **Oculto**).
+- **Interfaz exclusiva por rol**: cada rol muestra únicamente sus pestañas y herramientas, con soporte completo de márgenes seguros (`WindowInsets` para Android 15+/edge-to-edge).
+- **Identidad visual clara**:
+  - **Modo Cliente:** tema claro con acento **violeta / lavanda** (`#5F33E1`).
+  - **Modo Servidor:** tema claro con acento **verde esmeralda / menta** (`#128C5C`) en pantalla principal, tarjeta hero, barra inferior, botones, explorador remoto y pantalla de PIN.
 
-### 2. Sincronización inteligente y control desde el Servidor
-- **Cliente:** selecciona qué carpetas locales sincronizar. Su configuración por defecto es **direccional en caliente hacia el Servidor** (`Cliente → Servidor`).
-- **Detección en caliente y tareas programadas:** servicio en primer plano (`dataSync`) con `FileObserver` + `ContentObserver` y barrido incremental, además de programación por intervalo (15 min a 24 h) o a hora diaria fija con `JobScheduler` y reactivación al iniciar el teléfono.
-- **Control exclusivo del Servidor:** solo el Servidor puede añadir o eliminar carpetas de la sincronización del Cliente y cambiar la dirección a **Servidor → Cliente** o **Bidireccional**.
+### 2. Red local Wi-Fi, vinculación y presencia en tiempo real
+- **Descubrimiento automático** en la misma Wi-Fi mediante **Android NsdManager (mDNS `_synchide._tcp.`)** y **baliza UDP (`45821`)**, además de vinculación por **IP manual**.
+- **Vinculación segura por código temporal de 6 dígitos** generado exclusivamente en el Servidor (vigente 3 minutos, bloqueo tras 5 intentos fallidos): deriva una clave temporal (`PBKDF2WithHmacSHA256`) e intercambia cifrada con **AES-256-GCM** una clave compartida de 256 bits almacenada con **Android Keystore**.
+- **Seguridad extremo a extremo**: todas las órdenes van autenticadas con **HMAC-SHA256** (con protección anti-replay) y los archivos viajan cifrados en bloques de 64 KB con **AES-256-GCM**.
+- **Esfera de estado en línea (Modo Servidor)**: cada Cliente vinculado muestra una esfera **verde (Conectado)** o **roja (Desconectado)** respaldada por comprobación activa periódica `PING` en primer plano y actividad de red.
 
-### 3. Explorador remoto, miniaturas y streaming en el Servidor
-- Navegación por la estructura de directorios del Cliente desde el Servidor (requiere conceder **«Acceso a todos los archivos»** en el Cliente).
-- Vista en cuadrícula con **miniaturas cifradas** de fotos y vídeos (con caché en memoria).
-- **Visor integrado:** fotos a pantalla completa y **vídeos en streaming progresivo** con barra de avance/retroceso (`HTTP 206 Partial Content` mediante proxy loopback local `127.0.0.1` alimentado por rangos cifrados desde el Cliente).
+### 3. Sincronización inteligente, filtros y progreso en vivo
+- **Inicio desde Cliente o desde Servidor**:
+  - En **Modo Cliente**: selecciona carpetas locales (incluyendo archivos/carpetas ocultos), define exclusiones por comodines (`*.pdf`, `*.tmp`) y directorios, y configura tareas programadas por intervalo (**desde cada 5 minutos hasta cada 24 horas**) o a **hora diaria fija** mediante `JobScheduler` (sin servicio en primer plano ni notificación permanente).
+  - En **Modo Servidor**: botón global **«Sincronizar ahora»** y botón individual **«Sincronizar»** por Cliente vinculado mediante los comandos autenticados `TRIGGER_SYNC`, `GET_SYNC_STATUS` y `CANCEL_SYNC`, orquestando tanto subidas **Cliente → Servidor** como envíos **Servidor → Cliente** y **Bidireccional**.
+- **Ruta de recepción por defecto en el Servidor**: `/storage/emulated/0/<nombre_cliente>/<carpeta>/` (o carpeta SAF personalizada), con indexación multimedia automática (`MediaScannerConnection`).
+- **Barra de progreso determinada y cancelación inmediata**: muestra porcentaje real, contador `X / N`, nombre del archivo actual y botón **Cancelar** operativo en ambos roles (incluyendo recepciones pasivas `UPLOAD_FILE`).
+- **Registro individual por archivo**: historial detallado de eventos (`SUBIDO`, `ACTUALIZADO`, `ENVIADO`, `RECIBIDO`, `CANCELADO`, etc., hasta 500 eventos retenidos y 100 visibles).
 
-### 4. Ocultación, PIN y Widget discreto
-- **PIN de desbloqueo** (4 a 8 dígitos) protegido con hash salado `PBKDF2WithHmacSHA256`, `FLAG_SECURE` y bloqueo temporal tras 5 fallos.
-- **Ocultación del icono en el launcher** mediante `.AliasLauncher`.
-- **Widget discreto** en la pantalla de inicio con 3 estilos (*Notas rápidas*, *Minimalista* y *Estado de respaldo*) que solicita el PIN para abrir la app.
+### 4. Explorador remoto, visor en streaming y caché local del Servidor
+- **Explorador remoto (`ActividadExploradorRemoto`)**: navega por los directorios del Cliente, visualiza miniaturas cifradas, añade/quita carpetas sincronizadas y cambia su dirección (`Cliente → Servidor`, `Servidor → Cliente`, `Bidireccional`).
+- **Visor multimedia con gestos (`ActividadVisorRemoto`)**: fotos a pantalla completa y **vídeos en streaming progresivo** (`HTTP 206 Partial Content` vía proxy local `127.0.0.1`), navegación deslizando a izquierda/derecha (`‹` / `›`) y acciones remotas de **descarga cifrada**, **renombrado** y **eliminación**.
+- **Caché privada de streaming en el Servidor (`CacheStreamServidor`)**: guarda en disco privado (`cacheDir/stream_cache`, fuera de la galería, cuota LRU de 512 MB) cada foto, rango de vídeo y miniatura visualizados para acelerar repeticiones y *seek*, junto con indicador de espacio ocupado y botón **«Vaciar caché»** en el Modo Servidor.
+
+### 5. Ocultación, PIN, Widget discreto y actualizaciones
+- **PIN de desbloqueo** (4 a 8 dígitos) con hash salado `PBKDF2WithHmacSHA256`, `FLAG_SECURE` opcional y bloqueo temporal tras 5 intentos fallidos.
+- **Ocultación del icono en el launcher** (`ActividadLanzador`) combinada con **widget discreto** en pantalla de inicio (3 estilos: *Notas rápidas*, *Minimalista* y *Estado de respaldo*).
+- **Comprobador de actualizaciones**: botón **«Comprobar actualizaciones»** en la pestaña **Oculto** (ambos roles) que consulta las releases de GitHub de `ApostolWario/SyncHide` y ofrece descarga directa del nuevo APK.
 
 ## Uso rápido entre dos teléfonos
 
-1. Instala `SyncHide-0.0.4-alpha.apk` en ambos dispositivos conectados a la misma red Wi-Fi.
-2. En el teléfono **Cliente**, concede **«Acceso a todos los archivos»** y **«Batería sin restricciones»** desde la pestaña **Carpetas** (para ver todos los archivos/ocultos y mantener el streaming activo en segundo plano).
-3. En el teléfono **Servidor**, abre **Red Wi-Fi** y pulsa **«Generar código de vinculación»**.
-4. En el teléfono **Cliente**, abre **Red Wi-Fi → «Buscar en Wi-Fi»**, toca **«Vincular»** sobre el Servidor e introduce el código de 6 dígitos.
-5. Desde el Servidor podrás abrir **«Explorar archivos, miniaturas y carpetas sync»** sobre el Cliente vinculado para ver sus directorios, reproducir fotos/vídeos en streaming y gestionar sus carpetas y direcciones de sincronización.
+1. Descarga e instala `SyncHide-v0.0.14-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
+2. Al abrir la app, elige **Modo Servidor** (verde) en el teléfono receptor y **Modo Cliente** (violeta) en el teléfono que compartirá sus carpetas.
+3. Concede **«Acceso a todos los archivos»** y **«Batería sin restricciones»** en ambos teléfonos para acceder a todo el almacenamiento y evitar cortes en segundo plano.
+4. En el **Servidor**, pulsa **«Generar código de vinculación (6 dígitos)»**; en el **Cliente**, entra en **Red Wi-Fi → «Buscar en Wi-Fi»**, toca **«Vincular»** sobre el Servidor e introduce el código.
+5. Desde el **Servidor** verás la esfera verde/roja de cada Cliente, podrás pulsar **«Sincronizar ahora»** con barra de progreso en vivo, explorar y reproducir fotos/vídeos en streaming (con caché local vaciable) y gestionar sus carpetas sincronizadas.
