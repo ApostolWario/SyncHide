@@ -9,19 +9,19 @@ import com.ea.synchide.datos.BaseDatosSync
 import com.ea.synchide.widget.WidgetAcceso
 
 /**
- * Controla la visibilidad del icono de la aplicación en el launcher mediante un activity-alias
- * y facilita fijar/detectar el widget de acceso en la pantalla de inicio.
+ * Controla la visibilidad del icono de la aplicación en el launcher activando/desactivando
+ * ActividadLanzador (mientras ActividadPrincipal queda siempre accesible desde el widget + PIN).
  */
 object GestorVisibilidad {
 
-    private const val NOMBRE_ALIAS_LAUNCHER = ".AliasLauncher"
+    private const val NOMBRE_COMPONENTE_LAUNCHER = ".ActividadLanzador"
 
-    private fun componenteAlias(context: Context): ComponentName {
-        return ComponentName(context.packageName, context.packageName + NOMBRE_ALIAS_LAUNCHER)
+    private fun componenteLauncher(context: Context): ComponentName {
+        return ComponentName(context.packageName, context.packageName + NOMBRE_COMPONENTE_LAUNCHER)
     }
 
     fun estaIconoOculto(context: Context): Boolean {
-        val estado = context.packageManager.getComponentEnabledSetting(componenteAlias(context))
+        val estado = context.packageManager.getComponentEnabledSetting(componenteLauncher(context))
         return estado == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
     }
 
@@ -32,7 +32,7 @@ object GestorVisibilidad {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         }
         context.packageManager.setComponentEnabledSetting(
-            componenteAlias(context),
+            componenteLauncher(context),
             nuevoEstado,
             PackageManager.DONT_KILL_APP
         )

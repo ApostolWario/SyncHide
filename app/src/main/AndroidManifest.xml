@@ -34,20 +34,22 @@
             android:exported="true"
             android:launchMode="singleTask" />
 
-        <!-- Alias del launcher que se desactiva cuando el usuario oculta el icono -->
-        <activity-alias
-            android:name=".AliasLauncher"
+        <!-- Actividad de entrada del launcher (se desactiva cuando el usuario oculta el icono) -->
+        <activity
+            android:name=".ActividadLanzador"
             android:enabled="true"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/nombre_app"
+            android:noHistory="true"
             android:roundIcon="@mipmap/ic_launcher_round"
-            android:targetActivity=".ActividadPrincipal">
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
+        </activity>
 
         <!-- Explorador remoto de directorios, miniaturas y carpetas sincronizadas del cliente -->
         <activity
