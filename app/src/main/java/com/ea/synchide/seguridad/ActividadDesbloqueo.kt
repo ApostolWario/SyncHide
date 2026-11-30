@@ -2,6 +2,7 @@ package com.ea.synchide.seguridad
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -10,10 +11,12 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import com.ea.synchide.ActividadPrincipal
 import com.ea.synchide.R
 import com.ea.synchide.datos.PreferenciasSeguras
+import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.SesionBloqueo
 
 /**
@@ -41,11 +44,14 @@ class ActividadDesbloqueo : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = PreferenciasSeguras(this)
+        val esServidor = prefs.rolLocal == RolLocal.SERVIDOR
+        if (esServidor) {
+            setTheme(R.style.Tema_Servidor)
+        }
         super.onCreate(savedInstanceState)
         // Proteger la pantalla del PIN frente a capturas o miniaturas en recientes
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-
-        prefs = PreferenciasSeguras(this)
 
         val forzarPin = intent?.getBooleanExtra(EXTRA_FORZAR_PIN, false) == true
         if (!prefs.tienePinConfigurado() || (!forzarPin && SesionBloqueo.estaDesbloqueada())) {
@@ -77,6 +83,15 @@ class ActividadDesbloqueo : Activity() {
 
         txtPuntosPin = findViewById(R.id.txtPuntosPin)
         txtMensajePin = findViewById(R.id.txtMensajePin)
+
+        if (esServidor) {
+            val verde = getColor(R.color.verde_servidor)
+            raiz.setBackgroundResource(R.drawable.fondo_pantalla_clara_servidor)
+            findViewById<View>(R.id.chipCandadoDesbloqueo).setBackgroundResource(R.drawable.fondo_chip_verde)
+            findViewById<ImageView>(R.id.imgCandadoDesbloqueo).imageTintList = ColorStateList.valueOf(verde)
+            txtPuntosPin.setTextColor(verde)
+            findViewById<Button>(R.id.btnPinConfirmar).setBackgroundResource(R.drawable.fondo_boton_verde)
+        }
 
         configurarTeclado()
         actualizarIndicadorPin()

@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioButton
@@ -42,6 +44,7 @@ import com.ea.synchide.datos.RolLocal
 import com.ea.synchide.datos.RolRemoto
 import com.ea.synchide.datos.SesionBloqueo
 import com.ea.synchide.red.ActividadExploradorRemoto
+import com.ea.synchide.red.CacheStreamServidor
 import com.ea.synchide.red.ClienteSyncLan
 import com.ea.synchide.red.ComprobadorActualizaciones
 import com.ea.synchide.red.DescubridorLan
@@ -159,6 +162,8 @@ class ActividadPrincipal : Activity() {
     private lateinit var seccionControlesServidor: LinearLayout
     private lateinit var txtCarpetaRecepcion: TextView
     private lateinit var btnElegirCarpetaRecepcion: Button
+    private lateinit var txtInfoCacheStream: TextView
+    private lateinit var btnVaciarCacheStream: Button
     private lateinit var cajaCodigoVinculacion: LinearLayout
     private lateinit var txtCodigoVinculacion: TextView
     private lateinit var txtExpiraCodigo: TextView
@@ -224,6 +229,7 @@ class ActividadPrincipal : Activity() {
     }
 
     private val opcionesIntervalo = listOf(
+        5 to "Cada 5 minutos",
         15 to "Cada 15 minutos",
         30 to "Cada 30 minutos",
         60 to "Cada 1 hora",
@@ -246,6 +252,9 @@ class ActividadPrincipal : Activity() {
             return
         }
 
+        if (prefs.rolLocal == RolLocal.SERVIDOR) {
+            setTheme(R.style.Tema_Servidor)
+        }
         aplicarFlagSegura()
         setContentView(R.layout.actividad_principal)
         enlazarVistas()
@@ -447,6 +456,8 @@ class ActividadPrincipal : Activity() {
         seccionControlesServidor = findViewById(R.id.seccionControlesServidor)
         txtCarpetaRecepcion = findViewById(R.id.txtCarpetaRecepcion)
         btnElegirCarpetaRecepcion = findViewById(R.id.btnElegirCarpetaRecepcion)
+        txtInfoCacheStream = findViewById(R.id.txtInfoCacheStream)
+        btnVaciarCacheStream = findViewById(R.id.btnVaciarCacheStream)
         cajaCodigoVinculacion = findViewById(R.id.cajaCodigoVinculacion)
         txtCodigoVinculacion = findViewById(R.id.txtCodigoVinculacion)
         txtExpiraCodigo = findViewById(R.id.txtExpiraCodigo)
@@ -701,6 +712,10 @@ class ActividadPrincipal : Activity() {
             abrirSelectorCarpeta(REQ_CARPETA_RECEPCION, escritura = true)
         }
 
+        btnVaciarCacheStream.setOnClickListener {
+            confirmarVaciarCacheStream()
+        }
+
         btnElegirCarpetaRecepcion.setOnLongClickListener {
             if (prefs.uriCarpetaRecepcion.isNotBlank()) {
                 AlertDialog.Builder(this)
@@ -830,6 +845,67 @@ class ActividadPrincipal : Activity() {
         } else {
             "Modo Cliente (selecciona carpetas y envía al servidor)"
         }
+
+        aplicarTemaSegunRol(esServidor)
+    }
+
+    private fun aplicarTemaSegunRol(esServidor: Boolean) {
+        val acento = getColor(if (esServidor) R.color.verde_servidor else R.color.violeta)
+        val tintAcento = ColorStateList.valueOf(acento)
+        val tintFondoProgreso = ColorStateList.valueOf(
+            getColor(if (esServidor) R.color.menta else R.color.lavanda)
+        )
+        val bgChip = if (esServidor) R.drawable.fondo_chip_verde else R.drawable.fondo_chip_lavanda
+        val bgBtnSec = if (esServidor) R.drawable.fondo_boton_secundario_verde else R.drawable.fondo_boton_secundario
+        val bgBtnPri = if (esServidor) R.drawable.fondo_boton_verde else R.drawable.fondo_boton
+
+        findViewById<View>(R.id.raizPrincipal).setBackgroundResource(
+            if (esServidor) R.drawable.fondo_pantalla_clara_servidor else R.drawable.fondo_pantalla_clara
+        )
+        findViewById<View>(R.id.barraInferiorNav).setBackgroundResource(
+            if (esServidor) R.drawable.fondo_barra_inferior_servidor else R.drawable.fondo_barra_inferior
+        )
+        btnFabAccionRapida.setBackgroundResource(
+            if (esServidor) R.drawable.fondo_fab_verde else R.drawable.fondo_fab_violeta
+        )
+
+        val chips = listOf(
+            R.id.chipLogoCabecera to R.id.imgLogoCabecera,
+            R.id.chipWifiLocal to R.id.imgWifiLocal,
+            R.id.chipRolDispositivo to R.id.imgRolDispositivo,
+            R.id.chipWidgetSeguridad to R.id.imgWidgetSeguridad
+        )
+        for ((idChip, idImg) in chips) {
+            findViewById<View?>(idChip)?.setBackgroundResource(bgChip)
+            findViewById<ImageView?>(idImg)?.imageTintList = tintAcento
+        }
+
+        barraProgresoSync.progressTintList = tintAcento
+        barraProgresoSync.indeterminateTintList = tintAcento
+        barraProgresoSync.progressBackgroundTintList = tintFondoProgreso
+        txtProgresoPorcentaje.setTextColor(acento)
+
+        val botonesSecundarios = listOf(
+            btnBloquearAhora,
+            btnGuardarNombreDispositivo,
+            btnValidarBateriaRed,
+            btnCambiarRolDispositivo,
+            btnComprobarActualizaciones,
+            btnFijarWidget,
+            btnGuardarWidget
+        )
+        for (btn in botonesSecundarios) {
+            btn.setBackgroundResource(bgBtnSec)
+            btn.setTextColor(acento)
+        }
+
+        btnConfigurarPin.setBackgroundResource(bgBtnPri)
+        txtContadorConfianza.setBackgroundResource(
+            if (esServidor) R.drawable.fondo_contador_verde else R.drawable.fondo_contador_lavanda
+        )
+        txtContadorConfianza.setTextColor(acento)
+        txtRolActualDispositivo.setTextColor(acento)
+        btnLimpiarHistorial.setTextColor(acento)
     }
 
     private fun mostrarPestana(tab: Int) {
@@ -859,9 +935,14 @@ class ActividadPrincipal : Activity() {
                 TAB_SEGURIDAD to tabSeguridad
             )
         }
+        val fondoTabActiva = if (esServidor) {
+            R.drawable.fondo_tab_activa_servidor
+        } else {
+            R.drawable.fondo_tab_activa
+        }
         for ((indice, vista) in tabs) {
             if (indice == tabEfectiva) {
-                vista.setBackgroundResource(R.drawable.fondo_tab_activa)
+                vista.setBackgroundResource(fondoTabActiva)
                 vista.setTextColor(getColor(R.color.blanco))
             } else {
                 vista.background = null
@@ -1016,7 +1097,7 @@ class ActividadPrincipal : Activity() {
             filaHoraDiaria.visibility = if (esDiaria) View.VISIBLE else View.GONE
 
             val idxIntervalo = opcionesIntervalo.indexOfFirst { it.first == prefs.intervaloMinutos }
-                .takeIf { it >= 0 } ?: 2
+                .takeIf { it >= 0 } ?: 3
             spIntervalo.setSelection(idxIntervalo)
 
             btnElegirHora.text = String.format(
@@ -1075,6 +1156,9 @@ class ActividadPrincipal : Activity() {
         }
 
         actualizarVistaCodigoVinculacion()
+        if (esServidor) {
+            refrescarResumenCacheStream()
+        }
 
         val todosConfiables = db.listarDispositivosConfianza()
         val idsConfiables = todosConfiables.map { it.idDispositivo }.toSet()
@@ -1158,6 +1242,8 @@ class ActividadPrincipal : Activity() {
 
     private fun vincularItemConfianza(vista: View, peer: DispositivoConfianza) {
         vista.tag = peer.idDispositivo
+        val chipDisp = vista.findViewById<View>(R.id.chipDispositivoConfianza)
+        val imgDisp = vista.findViewById<ImageView>(R.id.imgDispositivoConfianza)
         val indicadorEstado = vista.findViewById<View>(R.id.indicadorEstadoCliente)
         val txtEstadoConexion = vista.findViewById<TextView>(R.id.txtEstadoConexionCliente)
         val txtNombre = vista.findViewById<TextView>(R.id.txtNombreConfianza)
@@ -1173,15 +1259,25 @@ class ActividadPrincipal : Activity() {
         val enLinea = GestorVinculacion.estaConectado(peer.idDispositivo)
 
         if (peer.rolRemoto == RolRemoto.CLIENTE) {
+            val verde = getColor(R.color.verde_servidor)
             val carpetaCliente = ProtocoloLan.sanitizarSegmento(peer.nombre)
+            chipDisp.setBackgroundResource(R.drawable.fondo_chip_verde)
+            imgDisp.imageTintList = ColorStateList.valueOf(verde)
             txtNombre.text = peer.nombre
             indicadorEstado.visibility = View.VISIBLE
             txtEstadoConexion.visibility = View.VISIBLE
             aplicarEstadoVisualEsfera(indicadorEstado, txtEstadoConexion, enLinea)
+            txtRol.setBackgroundResource(R.drawable.fondo_pill_estado_verde)
+            txtRol.setTextColor(verde)
             txtRol.text = "CLIENTE vinculado · Este teléfono es SERVIDOR (carpeta: /$carpetaCliente)"
             filaAcciones.visibility = View.VISIBLE
             btnSincronizar.visibility = View.VISIBLE
+            btnSincronizar.setBackgroundResource(R.drawable.fondo_boton_verde)
             btnExplorar.visibility = View.VISIBLE
+            btnExplorar.setBackgroundResource(R.drawable.fondo_boton_secundario_verde)
+            btnExplorar.setTextColor(verde)
+            btnProbar.setBackgroundResource(R.drawable.fondo_boton_secundario_verde)
+            btnProbar.setTextColor(verde)
             val puedeSync = peer.activo && !MotorSincronizacion.estaSincronizando()
             btnSincronizar.isEnabled = puedeSync
             btnSincronizar.alpha = if (puedeSync) 1f else 0.5f
@@ -1197,14 +1293,21 @@ class ActividadPrincipal : Activity() {
                 startActivity(intent)
             }
         } else {
+            val violeta = getColor(R.color.violeta)
+            chipDisp.setBackgroundResource(R.drawable.fondo_chip_lavanda)
+            imgDisp.imageTintList = ColorStateList.valueOf(violeta)
             val etiquetaLinea = if (enLinea) "● En línea" else "○ Sin detectar ahora"
             txtNombre.text = "${peer.nombre}  $etiquetaLinea"
             indicadorEstado.visibility = View.GONE
             txtEstadoConexion.visibility = View.GONE
+            txtRol.setBackgroundResource(R.drawable.fondo_pill_estado)
+            txtRol.setTextColor(violeta)
             txtRol.text = "SERVIDOR vinculado · Este teléfono es CLIENTE"
             filaAcciones.visibility = View.GONE
             btnSincronizar.visibility = View.GONE
             btnExplorar.visibility = View.GONE
+            btnProbar.setBackgroundResource(R.drawable.fondo_boton_secundario)
+            btnProbar.setTextColor(violeta)
         }
 
         val ultimaTxt = if (peer.ultimaConexion > 0L) {
@@ -1770,7 +1873,10 @@ class ActividadPrincipal : Activity() {
                     onSuccess = { info ->
                         txtVersionAppActual.text = "Versión instalada: ${info.versionInstalada}"
                         if (info.hayActualizacion) {
-                            txtEstadoActualizacion.setTextColor(getColor(R.color.violeta))
+                            val colorAcento = getColor(
+                                if (prefs.rolLocal == RolLocal.SERVIDOR) R.color.verde_servidor else R.color.violeta
+                            )
+                            txtEstadoActualizacion.setTextColor(colorAcento)
                             txtEstadoActualizacion.text = "Nueva versión disponible: ${info.versionDisponible}"
                             db.registrarEvento(
                                 "APP",
@@ -1823,6 +1929,50 @@ class ActividadPrincipal : Activity() {
             }
         }
         builder.show()
+    }
+
+    private fun refrescarResumenCacheStream() {
+        ejecutorPresencia.execute {
+            val resumen = CacheStreamServidor.obtenerResumen(applicationContext)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val tamTxt = CacheStreamServidor.formatearTamano(resumen.bytesTotales)
+                txtInfoCacheStream.text = if (resumen.bytesTotales > 0L) {
+                    "Caché de streaming: $tamTxt (${resumen.cantidadArchivos} elem.)"
+                } else {
+                    "Caché de streaming: 0 B (vacía)"
+                }
+                val hayDatos = resumen.bytesTotales > 0L || resumen.cantidadArchivos > 0
+                btnVaciarCacheStream.isEnabled = hayDatos
+                btnVaciarCacheStream.alpha = if (hayDatos) 1f else 0.5f
+            }
+        }
+    }
+
+    private fun confirmarVaciarCacheStream() {
+        AlertDialog.Builder(this)
+            .setTitle("Vaciar caché de streaming")
+            .setMessage("Se eliminarán las fotos, fragmentos de vídeo y miniaturas guardados en caché local del Servidor. Los archivos originales del Cliente y tus archivos sincronizados no se borran.")
+            .setPositiveButton("Vaciar ahora") { _, _ ->
+                btnVaciarCacheStream.isEnabled = false
+                btnVaciarCacheStream.alpha = 0.5f
+                ejecutorPresencia.execute {
+                    val liberado = CacheStreamServidor.vaciarCache(applicationContext)
+                    val tamTxt = CacheStreamServidor.formatearTamano(liberado.bytesTotales)
+                    db.registrarEvento(
+                        "CACHE",
+                        "Caché de streaming vaciada ($tamTxt liberados, ${liberado.cantidadArchivos} elemento(s))."
+                    )
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        refrescarResumenCacheStream()
+                        refrescarSeguridad()
+                        mostrarAviso("Caché vaciada ($tamTxt liberados).")
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun abrirUrlExterna(url: String) {

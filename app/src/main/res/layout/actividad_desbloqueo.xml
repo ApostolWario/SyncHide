@@ -9,11 +9,13 @@
     android:padding="24dp">
 
     <FrameLayout
+        android:id="@+id/chipCandadoDesbloqueo"
         android:layout_width="64dp"
         android:layout_height="64dp"
         android:background="@drawable/fondo_chip_lavanda">
 
         <ImageView
+            android:id="@+id/imgCandadoDesbloqueo"
             android:layout_width="32dp"
             android:layout_height="32dp"
             android:layout_gravity="center"

@@ -53,6 +53,7 @@ class ActividadExploradorRemoto : Activity() {
     private val ejecutorMiniaturas = Executors.newFixedThreadPool(3)
 
     private val cacheMiniaturas = object : LruCache<String, Bitmap>(120) {}
+    private var generacionCacheVista: Long = 0L
 
     private var rutaActual: String = ""
     private var actualSincronizada: Boolean = false
@@ -60,6 +61,7 @@ class ActividadExploradorRemoto : Activity() {
     private lateinit var adaptador: AdaptadorEntradas
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Tema_Servidor)
         super.onCreate(savedInstanceState)
         if (PreferenciasSeguras(this).bloquearCapturas) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -75,9 +77,22 @@ class ActividadExploradorRemoto : Activity() {
         cliente = encontrado
 
         setContentView(R.layout.actividad_explorador_remoto)
+        generacionCacheVista = CacheStreamServidor.obtenerGeneracionVaciado()
         enlazarVistas()
         configurarEventos()
         cargarDirectorio("")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val genActual = CacheStreamServidor.obtenerGeneracionVaciado()
+        if (genActual != generacionCacheVista) {
+            generacionCacheVista = genActual
+            cacheMiniaturas.evictAll()
+            if (::adaptador.isInitialized) {
+                adaptador.notifyDataSetChanged()
+            }
+        }
     }
 
     override fun onUserInteraction() {
@@ -319,6 +334,7 @@ class ActividadExploradorRemoto : Activity() {
                             entrada.rutaRelativa,
                             nuevoNombre
                         )
+                        CacheStreamServidor.invalidarRuta(applicationContext, cliente.idDispositivo, entrada.rutaRelativa)
                         true to "Renombrado a «${res.nuevoNombre}»."
                     } catch (e: Exception) {
                         false to (e.message ?: "No se pudo renombrar.")
@@ -352,6 +368,7 @@ class ActividadExploradorRemoto : Activity() {
                 ejecutorAcciones.execute {
                     val (exito, msg) = try {
                         ClienteSyncLan.eliminarArchivoRemoto(applicationContext, cliente, entrada.rutaRelativa)
+                        CacheStreamServidor.invalidarRuta(applicationContext, cliente.idDispositivo, entrada.rutaRelativa)
                         true to "Eliminado «${entrada.nombre}» de ${cliente.nombre}."
                     } catch (e: Exception) {
                         false to (e.message ?: "No se pudo eliminar.")
@@ -663,8 +680,25 @@ class ActividadExploradorRemoto : Activity() {
     ) {
         ejecutorMiniaturas.execute {
             try {
-                val bytes = ClienteSyncLan.obtenerMiniaturaRemota(applicationContext, cliente, entrada.rutaRelativa)
-                    ?: return@execute
+                val bytesDisco = CacheStreamServidor.obtenerMiniaturaCacheada(
+                    context = applicationContext,
+                    idCliente = cliente.idDispositivo,
+                    rutaRelativa = entrada.rutaRelativa,
+                    ultimaModificacion = entrada.ultimaModificacion
+                )
+                val bytes = bytesDisco ?: ClienteSyncLan.obtenerMiniaturaRemota(
+                    applicationContext,
+                    cliente,
+                    entrada.rutaRelativa
+                )?.also { descargados ->
+                    CacheStreamServidor.guardarMiniaturaCache(
+                        context = applicationContext,
+                        idCliente = cliente.idDispositivo,
+                        rutaRelativa = entrada.rutaRelativa,
+                        ultimaModificacion = entrada.ultimaModificacion,
+                        jpegBytes = descargados
+                    )
+                } ?: return@execute
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
                 cacheMiniaturas.put(claveCache, bmp)
                 runOnUiThread {

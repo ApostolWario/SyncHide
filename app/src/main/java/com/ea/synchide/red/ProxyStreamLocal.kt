@@ -5,6 +5,7 @@ import com.ea.synchide.datos.DispositivoConfianza
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -121,15 +122,61 @@ class ProxyStreamLocal(
 
                 if (metodo == "HEAD" || longitud <= 0L) return
 
-                ClienteSyncLan.descargarRangoAFlujo(
+                val servidoDesdeCache = CacheStreamServidor.leerRangoSiDisponible(
                     context = context,
-                    cliente = cliente,
+                    idCliente = cliente.idDispositivo,
                     rutaRelativa = rutaRelativa,
-                    offset = inicio,
+                    tamano = info.tamano,
+                    ultimaModificacion = info.ultimaModificacion,
+                    inicio = inicio,
                     longitud = longitud,
                     destino = salida
                 )
-                salida.flush()
+                if (servidoDesdeCache) return
+
+                val escritorCache = CacheStreamServidor.abrirEscritorRangoVideo(
+                    context = context,
+                    idCliente = cliente.idDispositivo,
+                    rutaRelativa = rutaRelativa,
+                    tamano = info.tamano,
+                    ultimaModificacion = info.ultimaModificacion,
+                    inicio = inicio
+                )
+                try {
+                    val destinoCombinado = if (escritorCache != null) {
+                        object : OutputStream() {
+                            private val single = ByteArray(1)
+                            override fun write(b: Int) {
+                                single[0] = b.toByte()
+                                salida.write(b)
+                                escritorCache.escribir(single, 0, 1)
+                            }
+
+                            override fun write(b: ByteArray, off: Int, len: Int) {
+                                salida.write(b, off, len)
+                                escritorCache.escribir(b, off, len)
+                            }
+
+                            override fun flush() {
+                                salida.flush()
+                            }
+                        }
+                    } else {
+                        salida
+                    }
+
+                    ClienteSyncLan.descargarRangoAFlujo(
+                        context = context,
+                        cliente = cliente,
+                        rutaRelativa = rutaRelativa,
+                        offset = inicio,
+                        longitud = longitud,
+                        destino = destinoCombinado
+                    )
+                    salida.flush()
+                } finally {
+                    escritorCache?.close()
+                }
             } catch (_: Exception) {
                 // El reproductor cierra sockets al hacer seek; ignorar cierre normal del cliente
             }

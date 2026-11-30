@@ -13,6 +13,15 @@
     <color name="tinta">#24252C</color>
     <color name="tinta_suave">#6E6A7C</color>
 
+    <!-- Paleta verde esmeralda exclusiva del Modo Servidor -->
+    <color name="verde_servidor">#128C5C</color>
+    <color name="verde_servidor_oscuro">#0D6E48</color>
+    <color name="verde_servidor_suave_texto">#D2F7E7</color>
+    <color name="menta">#E6F7F0</color>
+    <color name="menta_borde">#C2EBDB</color>
+    <color name="menta_barra">#E4F6EE</color>
+    <color name="fondo_claro_servidor">#F4FBF8</color>
+
     <!-- Acentos pastel para chips e insignias -->
     <color name="azul_pastel">#E7F3FF</color>
     <color name="azul_acento">#0087FF</color>

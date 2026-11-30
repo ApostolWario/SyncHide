@@ -3,7 +3,7 @@
     android:id="@+id/raizExplorador"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/fondo_pantalla_clara"
+    android:background="@drawable/fondo_pantalla_clara_servidor"
     android:orientation="vertical">
 
     <!-- Cabecera clara del explorador remoto -->
@@ -26,12 +26,12 @@
                 android:id="@+id/btnCerrarExplorador"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:background="@drawable/fondo_boton_secundario"
+                android:background="@drawable/fondo_boton_secundario_verde"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp"
                 android:text="← Volver"
                 android:textAllCaps="false"
-                android:textColor="@color/violeta"
+                android:textColor="@color/verde_servidor"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -77,12 +77,12 @@
                 android:id="@+id/btnSubirNivel"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:background="@drawable/fondo_boton_secundario"
+                android:background="@drawable/fondo_boton_secundario_verde"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
                 android:text="↑ Subir"
                 android:textAllCaps="false"
-                android:textColor="@color/violeta"
+                android:textColor="@color/verde_servidor"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -92,7 +92,7 @@
                 android:layout_height="36dp"
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:background="@drawable/fondo_boton"
+                android:background="@drawable/fondo_boton_verde"
                 android:text="+ Sincronizar carpeta"
                 android:textAllCaps="false"
                 android:textColor="@color/blanco"
@@ -105,12 +105,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
                 android:layout_marginStart="8dp"
-                android:background="@drawable/fondo_boton_secundario"
+                android:background="@drawable/fondo_boton_secundario_verde"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
                 android:text="Carpetas sync"
                 android:textAllCaps="false"
-                android:textColor="@color/violeta"
+                android:textColor="@color/verde_servidor"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -122,7 +122,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:indeterminate="true"
-        android:indeterminateTint="@color/violeta"
+        android:indeterminateTint="@color/verde_servidor"
         android:visibility="gone" />
 
     <TextView

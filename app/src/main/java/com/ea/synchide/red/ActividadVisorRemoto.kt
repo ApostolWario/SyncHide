@@ -340,27 +340,39 @@ class ActividadVisorRemoto : Activity() {
                 val info = ClienteSyncLan.obtenerInfoArchivoRemoto(applicationContext, cliente, item.rutaRelativa)
                 if (gen != generacionCarga.get()) return@execute
 
-                val baos = ByteArrayOutputStream()
-                ClienteSyncLan.descargarRangoAFlujo(
+                val archivoCache = CacheStreamServidor.obtenerFotoCacheada(
                     context = applicationContext,
-                    cliente = cliente,
+                    idCliente = cliente.idDispositivo,
                     rutaRelativa = item.rutaRelativa,
-                    offset = 0L,
-                    longitud = info.tamano,
-                    destino = baos
-                )
+                    tamano = info.tamano,
+                    ultimaModificacion = info.ultimaModificacion
+                ) ?: CacheStreamServidor.guardarFotoCache(
+                    context = applicationContext,
+                    idCliente = cliente.idDispositivo,
+                    rutaRelativa = item.rutaRelativa,
+                    tamano = info.tamano,
+                    ultimaModificacion = info.ultimaModificacion
+                ) { destino ->
+                    ClienteSyncLan.descargarRangoAFlujo(
+                        context = applicationContext,
+                        cliente = cliente,
+                        rutaRelativa = item.rutaRelativa,
+                        offset = 0L,
+                        longitud = info.tamano,
+                        destino = destino
+                    )
+                }
                 if (gen != generacionCarga.get()) return@execute
 
-                val bytes = baos.toByteArray()
                 val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, optsBounds)
+                BitmapFactory.decodeFile(archivoCache.absolutePath, optsBounds)
                 var sample = 1
                 val maxDim = maxOf(optsBounds.outWidth, optsBounds.outHeight)
                 while (maxDim / sample > 2048) {
                     sample *= 2
                 }
                 val optsDecode = BitmapFactory.Options().apply { inSampleSize = sample }
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, optsDecode)
+                val bmp = BitmapFactory.decodeFile(archivoCache.absolutePath, optsDecode)
                     ?: throw IllegalStateException("No se pudo decodificar la imagen.")
 
                 runOnUiThread {
@@ -476,15 +488,16 @@ class ActividadVisorRemoto : Activity() {
                 if (nuevoNombre.isEmpty() || nuevoNombre == item.nombre) return@setPositiveButton
                 btnRenombrar.isEnabled = false
                 ejecutorAcciones.execute {
+                    val rutaAnterior = item.rutaRelativa
                     val resultado = try {
-                        Result.success(
-                            ClienteSyncLan.renombrarArchivoRemoto(
-                                applicationContext,
-                                cliente,
-                                item.rutaRelativa,
-                                nuevoNombre
-                            )
+                        val res = ClienteSyncLan.renombrarArchivoRemoto(
+                            applicationContext,
+                            cliente,
+                            rutaAnterior,
+                            nuevoNombre
                         )
+                        CacheStreamServidor.invalidarRuta(applicationContext, cliente.idDispositivo, rutaAnterior)
+                        Result.success(res)
                     } catch (e: Exception) {
                         Result.failure(e)
                     }
@@ -520,8 +533,10 @@ class ActividadVisorRemoto : Activity() {
             .setPositiveButton("Eliminar") { _, _ ->
                 btnEliminar.isEnabled = false
                 ejecutorAcciones.execute {
+                    val rutaBorrada = item.rutaRelativa
                     val error = try {
-                        ClienteSyncLan.eliminarArchivoRemoto(applicationContext, cliente, item.rutaRelativa)
+                        ClienteSyncLan.eliminarArchivoRemoto(applicationContext, cliente, rutaBorrada)
+                        CacheStreamServidor.invalidarRuta(applicationContext, cliente.idDispositivo, rutaBorrada)
                         null
                     } catch (e: Exception) {
                         e.message ?: "No se pudo eliminar el archivo."

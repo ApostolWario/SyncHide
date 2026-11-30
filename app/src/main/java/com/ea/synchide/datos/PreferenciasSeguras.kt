@@ -157,7 +157,7 @@ class PreferenciasSeguras(context: Context) {
 
     var intervaloMinutos: Int
         get() = prefs.getInt(CLAVE_INTERVALO_MIN, 60)
-        set(value) = prefs.edit().putInt(CLAVE_INTERVALO_MIN, value.coerceAtLeast(15)).apply()
+        set(value) = prefs.edit().putInt(CLAVE_INTERVALO_MIN, value.coerceAtLeast(5)).apply()
 
     var horaDiaria: Int
         get() = prefs.getInt(CLAVE_HORA_DIARIA, 3)

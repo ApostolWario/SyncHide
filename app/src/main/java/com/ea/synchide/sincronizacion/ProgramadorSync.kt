@@ -32,10 +32,15 @@ class ServicioTrabajoSync : JobService() {
                 }
                 MotorSincronizacion.sincronizarTodas(applicationContext, etiqueta)
 
-                // Si era una tarea diaria de hora fija, reprogramar para mañana
-                if (jobId == ProgramadorSync.JOB_ID_DIARIA) {
-                    val prefs = PreferenciasSeguras(applicationContext)
-                    if (prefs.programacionActiva && prefs.modoProgramacion == ModoProgramacion.HORA_DIARIA) {
+                // Reprogramar si era diaria fija o de intervalo corto (< 15 min, donde JobScheduler usa latencia mínima)
+                val prefs = PreferenciasSeguras(applicationContext)
+                if (prefs.programacionActiva) {
+                    val esDiaria = jobId == ProgramadorSync.JOB_ID_DIARIA &&
+                        prefs.modoProgramacion == ModoProgramacion.HORA_DIARIA
+                    val esIntervaloCorto = jobId == ProgramadorSync.JOB_ID_PERIODICA &&
+                        prefs.modoProgramacion == ModoProgramacion.INTERVALO &&
+                        prefs.intervaloMinutos < 15
+                    if (esDiaria || esIntervaloCorto) {
                         ProgramadorSync.aplicarProgramacion(applicationContext)
                     }
                 }
@@ -83,14 +88,20 @@ object ProgramadorSync {
         }
 
         if (prefs.modoProgramacion == ModoProgramacion.INTERVALO) {
-            val intervaloMs = prefs.intervaloMinutos.coerceAtLeast(15) * 60_000L
-            val job = JobInfo.Builder(JOB_ID_PERIODICA, servicio)
-                .setPeriodic(intervaloMs)
+            val minutos = prefs.intervaloMinutos.coerceAtLeast(5)
+            val intervaloMs = minutos * 60_000L
+            val builder = JobInfo.Builder(JOB_ID_PERIODICA, servicio)
                 .setRequiredNetworkType(tipoRed)
                 .setRequiresCharging(prefs.soloCargando)
                 .setPersisted(true)
-                .build()
-            scheduler.schedule(job)
+            if (minutos < 15) {
+                builder
+                    .setMinimumLatency(intervaloMs)
+                    .setOverrideDeadline(intervaloMs + 2 * 60_000L)
+            } else {
+                builder.setPeriodic(intervaloMs)
+            }
+            scheduler.schedule(builder.build())
         } else {
             val retardoMs = calcularMilisHastaProximaHora(prefs.horaDiaria, prefs.minutoDiario)
             val job = JobInfo.Builder(JOB_ID_DIARIA, servicio)
