@@ -874,6 +874,9 @@ class ActividadPrincipal : Activity() {
         } else {
             "Modo Cliente (selecciona carpetas y envía al servidor)"
         }
+        findViewById<ImageView?>(R.id.imgRolDispositivo)?.setImageResource(
+            if (esServidor) R.drawable.ic_rol_servidor else R.drawable.ic_rol_cliente
+        )
 
         aplicarFlagSegura()
         aplicarTemaSegunRol(esServidor)

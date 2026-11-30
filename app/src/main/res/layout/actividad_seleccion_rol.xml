@@ -78,7 +78,7 @@
                         android:layout_height="22dp"
                         android:layout_gravity="center"
                         android:contentDescription="Cliente"
-                        android:src="@drawable/ic_carpeta"
+                        android:src="@drawable/ic_rol_cliente"
                         android:tint="@color/azul_acento" />
                 </FrameLayout>
 
@@ -162,7 +162,7 @@
                         android:layout_height="22dp"
                         android:layout_gravity="center"
                         android:contentDescription="Servidor"
-                        android:src="@drawable/ic_nube_discreta"
+                        android:src="@drawable/ic_rol_servidor"
                         android:tint="@color/verde_servidor" />
                 </FrameLayout>
 
@@ -224,7 +224,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:gravity="center"
-            android:text="Podrás cambiar este rol en cualquier momento desde la pestaña Oculto."
+            android:text="Podrás cambiar este rol en cualquier momento desde Oculto / Ajustes."
             android:textColor="@color/tinta_suave"
             android:textSize="12sp" />
     </LinearLayout>

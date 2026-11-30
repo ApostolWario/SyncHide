@@ -1415,7 +1415,7 @@
                             android:layout_height="20dp"
                             android:layout_gravity="center"
                             android:contentDescription="Rol"
-                            android:src="@drawable/ic_nube_discreta"
+                            android:src="@drawable/ic_rol_cliente"
                             android:tint="@color/violeta" />
                     </FrameLayout>
 
@@ -1485,7 +1485,7 @@
                                 android:layout_height="20dp"
                                 android:layout_gravity="center"
                                 android:contentDescription="Actualizaciones"
-                                android:src="@drawable/ic_nube_discreta"
+                                android:src="@drawable/ic_actualizacion"
                                 android:tint="@color/azul_acento" />
                         </FrameLayout>
 

@@ -3,7 +3,7 @@
 Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre dispositivos **SyncHide**, sin servidores externos ni cuentas en la nube, con roles visuales diferenciados (**Cliente** en violeta y **Servidor** en verde esmeralda), caché local de streaming, ocultación de icono en el launcher y acceso protegido mediante **widget discreto + PIN**.
 
 - **Paquete:** `com.ea.synchide`
-- **Versión actual:** `0.0.16-alpha` (`versionCode 16`)
+- **Versión actual:** `0.0.17-alpha` (`versionCode 17`)
 - **Compatibilidad:** Android 7.0+ (`minSdk 24`, `compileSdk 36`, `targetSdk 36`, 100 % Kotlin sobre el marco nativo de Android sin AndroidX ni Compose; usa únicamente `com.google.zxing:core:3.5.3` Java puro para códigos QR y no requiere notificaciones fijas en primer plano)
 
 ## Características principales
@@ -40,7 +40,7 @@ Aplicación Android de sincronización local cifrada en red **Wi-Fi** entre disp
 
 ## Uso rápido entre dos teléfonos
 
-1. Descarga e instala `SyncHide-v0.0.16-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
+1. Descarga e instala `SyncHide-v0.0.17-alpha.apk` desde [Releases](https://github.com/ApostolWario/SyncHide/releases) en ambos dispositivos conectados a la misma Wi-Fi.
 2. Al abrir la app, elige **Modo Servidor** (verde) en el teléfono receptor y **Modo Cliente** (violeta) en el teléfono que compartirá sus carpetas.
 3. Concede **«Acceso a todos los archivos»** y **«Batería sin restricciones»** en ambos teléfonos para acceder a todo el almacenamiento y evitar cortes en segundo plano.
 4. En el **Servidor**, pulsa **«Generar código y QR de vinculación»**; en el **Cliente**, entra en **Red Wi-Fi** y pulsa **«Escanear QR del Servidor»** para vincular al instante (o usa **«Buscar en Wi-Fi»** / **«Por IP manual»** con el código de 6 dígitos).
